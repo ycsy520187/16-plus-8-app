@@ -1,0 +1,104 @@
+{
+  "expo": {
+    "name": "16+8",
+    "slug": "sixteen-plus-eight",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "sixteenpluseight",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.sixteenpluseight.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "用于拍摄并记录每日 8 小时进食窗口内的餐食照片。 / Used to capture meal photos during your daily 8-hour eating window.",
+        "NSPhotoLibraryUsageDescription": "用于选择或查看您的餐食打卡照片，并将其整理到专属相册中。 / Used to access and organize your meal check-in photos into a dedicated album.",
+        "NSPhotoLibraryAddUsageDescription": "用于自动创建专属相册并将每日餐食打卡照片保存到相册。 / Used to create a dedicated album and save your meal check-in photos.",
+        "NSCalendarsUsageDescription": "用于将每日 16+8 打卡天数与进食时间段同步记录到系统日历。 / Used to sync your daily 16:8 check-in schedule to the system calendar.",
+        "NSCalendarsWriteOnlyAccessUsageDescription": "用于将每日 8 小时进食窗口与打卡记录写入系统日历。 / Used to write your daily 8-hour eating window check-ins into the system calendar."
+      }
+    },
+    "android": {
+      "package": "com.sixteenpluseight.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "com.android.alarm.permission.SET_ALARM",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#000000"
+        }
+      ],
+      "expo-localization",
+      [
+        "expo-notifications",
+        {
+          "color": "#000000"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "用于选择并记录每日 8 小时进食窗口内的餐食照片。",
+          "cameraPermission": "用于拍摄并记录每日 8 小时进食窗口内的餐食照片。"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "用于读取和整理专属相册中的餐食照片。",
+          "savePhotosPermission": "用于创建专属相册并将餐食照片保存到手机相册。",
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "用于同步 16+8 每日进食打卡与周考核记录到系统日历。"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "34e05de7-7920-4fbc-bf98-8da9a19e177f"
+      }
+    }
+  }
+}

@@ -1,0 +1,128 @@
+name: Build Unsigned iOS IPA (Free Sideload)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'GitHub macOS 云构建环境（Expo SDK 58 推荐 xcode-27）'
+        required: true
+        default: 'xcode-27'
+        type: choice
+        options:
+          - xcode-27
+          - macos-latest
+
+jobs:
+  build-ios-unsigned:
+    name: 编译真机无签名 IPA (arm64)
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 45
+
+    steps:
+      - name: 1. 拉取项目代码
+        uses: actions/checkout@v4
+
+      - name: 2. 安装 Node.js（与本地一致）
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - name: 3. 检查云端 Xcode 与环境版本
+        run: |
+          echo "=== macOS 版本 ==="
+          sw_vers
+          echo "=== Xcode 版本 ==="
+          xcodebuild -version
+          echo "=== Node / npm 版本 ==="
+          node -v
+          npm -v
+
+      - name: 4. 安装 npm 依赖
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: 5. 生成原生 iOS 工程 (Expo Prebuild)
+        env:
+          CI: 1
+        run: |
+          npx expo prebuild --platform ios --clean
+
+      - name: 6. 确认 CocoaPods 依赖已就绪
+        run: |
+          if [ ! -d "ios/Pods" ]; then
+            cd ios
+            pod install --repo-update
+          else
+            echo "ios/Pods 已由 expo prebuild 自动安装完成"
+          fi
+
+      - name: 7. 编译真机 Release 无签名 .app (iphoneos / arm64)
+        env:
+          RCT_NO_LAUNCH_PACKAGER: '1'
+        run: |
+          set -euo pipefail
+          cd ios
+
+          WORKSPACE=$(find . -maxdepth 1 -name "*.xcworkspace" -print -quit | sed 's|^\./||')
+          if [ -z "$WORKSPACE" ]; then
+            echo "错误：未在 ios/ 目录找到 .xcworkspace"
+            ls -la
+            exit 1
+          fi
+
+          SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" -json | python3 -c 'import sys, json; schemes = json.load(sys.stdin).get("workspace", {}).get("schemes", []); app_schemes = [s for s in schemes if not s.startswith("Pods-")]; print(app_schemes[0] if app_schemes else schemes[0])')
+
+          echo "检测到 Workspace: $WORKSPACE"
+          echo "检测到 Scheme: $SCHEME"
+
+          NODE_BINARY="$(command -v node)"
+          export NODE_BINARY
+
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build
+
+      - name: 8. 打包生成无签名 .ipa 安装包
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -print -quit)
+          if [ -z "$APP_PATH" ]; then
+            echo "错误：未找到编译产物 .app"
+            find ios/build/Build/Products -maxdepth 3
+            exit 1
+          fi
+
+          echo "找到编译产物: $APP_PATH"
+          rm -rf build_ipa 16plus8-ios-unsigned.ipa
+          mkdir -p build_ipa/Payload
+          cp -R "$APP_PATH" build_ipa/Payload/
+
+          # 清理残留签名信息，便于 Sideloadly / AltStore 使用免费 Apple ID 重新签名
+          rm -rf build_ipa/Payload/*.app/_CodeSignature
+
+          (cd build_ipa && zip -qry "../16plus8-ios-unsigned.ipa" Payload)
+          ls -lh 16plus8-ios-unsigned.ipa
+
+      - name: 9. 上传 IPA 构建产物（保留 30 天）
+        uses: actions/upload-artifact@v4
+        with:
+          name: 16plus8-ios-unsigned-ipa
+          path: 16plus8-ios-unsigned.ipa
+          retention-days: 30

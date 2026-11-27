@@ -1,0 +1,138 @@
+export type SupportedLanguage = 'zh-CN' | 'en-US' | 'ja-JP' | 'ko-KR';
+
+export type TimeFormat = '24h' | '12h';
+
+/**
+ * 周考核周期计划（周一至周日为一个考核周期）
+ * 一旦锁定，本周内禁止修改起止时间，仅可提前预约下周新时间。
+ */
+export interface WeeklyPlan {
+  /** ISO 周标识，例如 "2026-W48" */
+  weekId: string;
+  /** 本周周一日期 "YYYY-MM-DD" */
+  weekStartDate: string;
+  /** 本周周日日期 "YYYY-MM-DD" */
+  weekEndDate: string;
+  /** 每日进食开始时间（从 00:00 起的分钟数，如 10:00 => 600） */
+  startMinutes: number;
+  /** 每日进食结束时间（从 00:00 起的分钟数，固定为 (startMinutes + 480) % 1440） */
+  endMinutes: number;
+  /** 锁定时间戳（存在即表示本周已锁定，不可再改） */
+  lockedAt: string;
+  /** 本周考核目标达标天数（默认 5 天，最多 7 天） */
+  targetDays: number;
+}
+
+/** 下周预约计划（下周一 00:00 自动生效并锁定） */
+export interface NextWeekDraft {
+  targetWeekId: string;
+  startMinutes: number;
+  endMinutes: number;
+  targetDays: number;
+  savedAt: string;
+}
+
+export interface MealPhoto {
+  id: string;
+  /** 本地持久化或相册 URI */
+  localUri: string;
+  /** 写入手机专属相册后的系统 Asset ID（如有） */
+  albumAssetId?: string;
+  /** 专属相册名称 */
+  albumName?: string;
+  /** 拍摄时间戳（ISO） */
+  takenAt: string;
+  /** 餐食备注 */
+  note: string;
+  /** 是否处于当日 8 小时进食窗口内拍摄 */
+  withinWindow: boolean;
+  /** 照片是否已被用户删除（或从手机相册移除），保留打卡时间留痕 */
+  deleted?: boolean;
+  /** 检测到/执行删除的时间戳（ISO） */
+  deletedAt?: string;
+}
+
+export interface DailyRecord {
+  /** 日期 "YYYY-MM-DD" */
+  date: string;
+  /** 所属周 ID */
+  weekId: string;
+  /** 当天所属计划的起止分钟 */
+  plannedStartMinutes: number;
+  plannedEndMinutes: number;
+  /** 实际开始进食时间戳（ISO） */
+  actualStartAt?: string;
+  /** 实际结束进食时间戳（ISO） */
+  actualEndAt?: string;
+  /** 是否已完成当日 8 小时窗口打卡 */
+  completed: boolean;
+  /** 当日是否违反窗口（如窗口外记录） */
+  outsideWindowFlag?: boolean;
+  /** 当日餐食照片记录 */
+  meals: MealPhoto[];
+  /** 当日喝水杯数（默认每杯 250ml） */
+  waterCups: number;
+  /** 系统日历事件 ID（若已同步到手机原生系统日历） */
+  systemCalendarEventId?: string;
+}
+
+export interface WaterReminderConfig {
+  enabled: boolean;
+  /** 喝水提醒间隔（分钟：60 / 90 / 120） */
+  intervalMinutes: number;
+  /** 每日开始提醒时间（分钟，默认 08:00 => 480） */
+  startMinutes: number;
+  /** 每日结束提醒时间（分钟，默认 22:00 => 1320） */
+  endMinutes: number;
+  /** 每日喝水目标杯数（默认 8 杯 = 2000ml） */
+  dailyGoalCups: number;
+}
+
+export interface AppSettings {
+  language: SupportedLanguage;
+  timeFormat: TimeFormat;
+  /** 是否开启进食窗口提醒通知 */
+  eatingNotificationsEnabled: boolean;
+  /** 结束前预警分钟列表，例如 [60, 30, 15] */
+  warningLeadMinutes: number[];
+  /** 是否自动同步打卡记录到手机原生系统日历 */
+  calendarSyncEnabled: boolean;
+  /** 系统专属日历 ID */
+  systemCalendarId?: string;
+  /** 手机专属相册名称 */
+  albumName: string;
+  /** 是否自动将餐食拍照保存到手机专属相册 */
+  saveToDedicatedAlbum: boolean;
+  /** 是否在锁定时尝试同步系统闹钟（Android 支持原生闹钟写入，iOS 采用时效性强提醒） */
+  alarmSyncEnabled: boolean;
+  /** 上次同步系统闹钟的时间记录 */
+  lastAlarmSyncedAt?: string;
+  /** 喝水提醒设置 */
+  waterReminder: WaterReminderConfig;
+}
+
+export interface PersistedAppState {
+  settings: AppSettings;
+  /** key 为 weekId，保存每周已锁定的计划（含历史周） */
+  weeklyPlans: Record<string, WeeklyPlan>;
+  /** 预约的下周计划 */
+  nextWeekDraft: NextWeekDraft | null;
+  /** key 为 YYYY-MM-DD，保存每日打卡与拍照、喝水记录 */
+  dailyRecords: Record<string, DailyRecord>;
+}
+
+export type WindowPhase = 'no_plan' | 'before_window' | 'eating' | 'after_window';
+
+export interface LiveWindowStatus {
+  phase: WindowPhase;
+  /** 今日计划窗口开始时间（Date） */
+  windowStart: Date | null;
+  /** 今日计划窗口结束时间（Date） */
+  windowEnd: Date | null;
+  /** 距离当前阶段结束还剩多少秒 */
+  remainingSeconds: number;
+  /** 当前阶段已过去多少秒 */
+  elapsedSeconds: number;
+  /** 进度 0~1 */
+  progress: number;
+}
