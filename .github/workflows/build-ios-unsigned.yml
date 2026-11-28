@@ -50,6 +50,18 @@ jobs:
         env:
           CI: 1
         run: |
+          # Xcode/Swift 工程与 Target 名称不能为纯数字（"16+8" 去符号后为 "168" 会触发 Expo withIosIcons 匹配失败）
+          # 此处仅在云端 iOS 构建时将内部工程名设为合法英文，并通过 CFBundleDisplayName 保持 iPhone 桌面显示名为 "16+8"
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            const displayName = cfg.expo.name || "16+8";
+            cfg.expo.name = "SixteenPlusEight";
+            cfg.expo.ios = cfg.expo.ios || {};
+            cfg.expo.ios.infoPlist = cfg.expo.ios.infoPlist || {};
+            cfg.expo.ios.infoPlist.CFBundleDisplayName = displayName;
+            fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2));
+          '
           npx expo prebuild --platform ios --clean
 
       - name: 6. 确认 CocoaPods 依赖已就绪
