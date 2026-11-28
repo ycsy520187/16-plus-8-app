@@ -87,10 +87,11 @@ jobs:
             exit 1
           fi
 
-          SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" -json | python3 -c 'import sys, json; schemes = json.load(sys.stdin).get("workspace", {}).get("schemes", []); app_schemes = [s for s in schemes if not s.startswith("Pods-")]; print(app_schemes[0] if app_schemes else schemes[0])')
+          # 主 App 的 Scheme 名称与 .xcworkspace 同名（也可从 .xcodeproj 获取，避免误选 Pods 里的子库如 boost）
+          SCHEME="${WORKSPACE%.xcworkspace}"
 
           echo "检测到 Workspace: $WORKSPACE"
-          echo "检测到 Scheme: $SCHEME"
+          echo "使用主应用 Scheme: $SCHEME"
 
           NODE_BINARY="$(command -v node)"
           export NODE_BINARY
@@ -122,6 +123,11 @@ jobs:
           fi
 
           echo "找到编译产物: $APP_PATH"
+          echo "=== 校验应用信息 ==="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP_PATH/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist" || true
+          ls -lh "$APP_PATH/main.jsbundle"
+
           rm -rf build_ipa 16plus8-ios-unsigned.ipa
           mkdir -p build_ipa/Payload
           cp -R "$APP_PATH" build_ipa/Payload/
