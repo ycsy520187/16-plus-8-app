@@ -14,13 +14,23 @@ import {
 } from '@/src/utils/time';
 
 export default function CalendarScreen() {
-  const { now, state, t, todayKey, syncDayToSystemCalendar, markMealPhotoMissing } = useApp();
+  const {
+    now,
+    state,
+    t,
+    todayKey,
+    currentWeekPlan,
+    upcomingWeekPlan,
+    syncCurrentWeekToSystemCalendar,
+    markMealPhotoMissing,
+  } = useApp();
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth0, setViewMonth0] = useState(now.getMonth());
   const [selectedDate, setSelectedDate] = useState(todayKey);
   const [syncHint, setSyncHint] = useState<string | null>(null);
 
   const timeFormat = state.settings.timeFormat;
+  const activeOrUpcomingPlan = currentWeekPlan ?? upcomingWeekPlan;
 
   const totalDays = useMemo(
     () => calculateTotalCompletedDays(state.dailyRecords),
@@ -59,10 +69,15 @@ export default function CalendarScreen() {
     }
   };
 
-  const handleSyncSelected = async () => {
-    const ok = await syncDayToSystemCalendar(selectedDate);
+  const handleSyncWeek = async () => {
+    if (!activeOrUpcomingPlan) {
+      setSyncHint(t.today.needWeeklyPlanTitle);
+      setTimeout(() => setSyncHint(null), 3000);
+      return;
+    }
+    const ok = await syncCurrentWeekToSystemCalendar(activeOrUpcomingPlan);
     setSyncHint(ok ? t.today.calendarSyncedToast : t.common.denied);
-    setTimeout(() => setSyncHint(null), 3000);
+    setTimeout(() => setSyncHint(null), 3200);
   };
 
   return (
@@ -95,6 +110,21 @@ export default function CalendarScreen() {
         onPrevMonth={handlePrevMonth}
         onNextMonth={handleNextMonth}
       />
+
+      {/* 整周 7 天同步至系统日历入口 */}
+      {activeOrUpcomingPlan ? (
+        <View style={styles.weekSyncCard}>
+          <Text style={styles.weekSyncMeta}>
+            📆 {activeOrUpcomingPlan.weekStartDate} ~ {activeOrUpcomingPlan.weekEndDate} ·{' '}
+            {formatMinutes(activeOrUpcomingPlan.startMinutes, timeFormat)} –{' '}
+            {formatMinutes(activeOrUpcomingPlan.endMinutes, timeFormat)}
+          </Text>
+          <Pressable style={styles.syncBtn} onPress={handleSyncWeek}>
+            <Text style={styles.syncBtnText}>📅 {t.calendar.syncSystemCalendarBtn}</Text>
+          </Pressable>
+          {syncHint ? <Text style={styles.syncHint}>{syncHint}</Text> : null}
+        </View>
+      ) : null}
 
       {/* 选中日期详情 */}
       <View style={styles.detailCard}>
@@ -154,11 +184,6 @@ export default function CalendarScreen() {
                 </Text>
               </View>
             </View>
-
-            <Pressable style={styles.syncBtn} onPress={handleSyncSelected}>
-              <Text style={styles.syncBtnText}>📅 {t.calendar.syncSystemCalendarBtn}</Text>
-            </Pressable>
-            {syncHint ? <Text style={styles.syncHint}>{syncHint}</Text> : null}
 
             {selectedRecord.meals.length > 0 ? (
               <View style={styles.photosSection}>
@@ -250,6 +275,20 @@ const styles = StyleSheet.create({
     color: Theme.textSecondary,
     marginTop: 4,
     fontWeight: '600',
+  },
+  weekSyncCard: {
+    backgroundColor: Theme.card,
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: Theme.border,
+    gap: 8,
+  },
+  weekSyncMeta: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Theme.textSecondary,
+    textAlign: 'center',
   },
   detailCard: {
     backgroundColor: Theme.card,

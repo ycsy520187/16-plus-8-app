@@ -1,8 +1,15 @@
 import { Platform } from 'react-native';
 import * as Calendar from 'expo-calendar';
-import { getTranslation } from '@/src/i18n';
-import type { DailyRecord, SupportedLanguage } from '@/src/types';
-import { buildWindowBounds, formatMinutes } from '@/src/utils/time';
+import { formatTemplate, getTranslation } from '@/src/i18n';
+import type { DailyRecord, SupportedLanguage, TimeFormat, WeeklyPlan } from '@/src/types';
+import {
+  addDays,
+  buildWindowBounds,
+  EATING_WINDOW_MINUTES,
+  formatMinutes,
+  getCycleDateKeys,
+  parseDateKey,
+} from '@/src/utils/time';
 
 export async function getCalendarPermissionGranted(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
@@ -59,7 +66,8 @@ async function resolveWritableCalendar(
       });
       return created;
     } else {
-      const primary = calendars.find((c) => c.isPrimary && c.allowsModifications) ??
+      const primary =
+        calendars.find((c) => c.isPrimary && c.allowsModifications) ??
         calendars.find((c) => c.allowsModifications);
       if (primary) return primary;
     }
@@ -74,13 +82,148 @@ async function resolveWritableCalendar(
   );
 }
 
+/** 构造系统日历事件的开始与结束提醒（iOS 支持开始 0 分与结束 +480 分双提醒，Android 使用 0 分开始提醒） */
+function buildWindowCalendarAlarms(): { relativeOffset: number }[] {
+  if (Platform.OS === 'ios') {
+    return [{ relativeOffset: 0 }, { relativeOffset: EATING_WINDOW_MINUTES }];
+  }
+  return [{ relativeOffset: 0 }];
+}
+
+async function upsertCalendarEvent(
+  calendar: Calendar.ExpoCalendar,
+  existingEventId: string | undefined,
+  payload: {
+    title: string;
+    startDate: Date;
+    endDate: Date;
+    notes: string;
+    alarms: { relativeOffset: number }[];
+  }
+): Promise<string> {
+  if (existingEventId) {
+    try {
+      const existing = await Calendar.ExpoCalendarEvent.get(existingEventId);
+      await existing.update(payload);
+      return existing.id;
+    } catch {
+      // 旧事件可能已被用户手动删除，重新创建
+    }
+  }
+  const created = await calendar.createEvent(payload);
+  return created.id;
+}
+
+export interface WeeklyCalendarSyncResult {
+  synced: boolean;
+  calendarId?: string;
+  eventIds: Record<string, string>;
+  renewalEventId?: string;
+}
+
 /**
- * 将某一天的 16+8 进食窗口与打卡记录写入手机原生系统日历，并在结束时间附带 0 分钟提醒闹铃。
+ * 将用户自定义的整周 7 天 16+8 周期一次性同步到手机原生系统日历（iOS / Android 通用）：
+ * 1. 为本周期第 1~7 天全部写入/更新 8 小时进食窗口日程（按事件 ID 去重，不重复创建）；
+ * 2. 在周期结束次日（第 8 天 09:00）写入/更新一条“本周 16+8 到期，提醒主人重新开启”的系统日历提醒。
+ */
+export async function syncWeeklyPlanToSystemCalendar(
+  plan: WeeklyPlan,
+  dailyRecords: Record<string, DailyRecord>,
+  language: SupportedLanguage,
+  timeFormat: TimeFormat = '24h',
+  preferredCalendarId?: string
+): Promise<WeeklyCalendarSyncResult> {
+  if (Platform.OS === 'web') {
+    return { synced: false, eventIds: {} };
+  }
+
+  try {
+    const calendar = await resolveWritableCalendar(preferredCalendarId);
+    if (!calendar) {
+      return { synced: false, eventIds: {} };
+    }
+
+    const t = getTranslation(language);
+    const dateKeys = getCycleDateKeys(plan.weekStartDate);
+    const rangeText = `${formatMinutes(plan.startMinutes, timeFormat)} - ${formatMinutes(
+      plan.endMinutes,
+      timeFormat
+    )}`;
+    const alarms = buildWindowCalendarAlarms();
+    const updatedEventIds: Record<string, string> = { ...(plan.systemCalendarEventIds ?? {}) };
+
+    for (let i = 0; i < dateKeys.length; i++) {
+      const dateKey = dateKeys[i];
+      const rec = dailyRecords[dateKey];
+      const { start, end } = buildWindowBounds(dateKey, plan.startMinutes);
+      const dayLabel = formatTemplate(t.weekly.cycleDayProgress, { day: i + 1 });
+      const statusLabel = rec?.completed ? t.calendar.statusCompleted : dayLabel;
+      const title = `${t.appName} · ${statusLabel} (${rangeText})`;
+      const notesLines = [
+        `${t.calendar.windowRange}: ${rangeText}`,
+        `${t.weekly.currentWeekTag}: ${plan.weekStartDate} ~ ${plan.weekEndDate} (${dayLabel})`,
+      ];
+      if (rec) {
+        notesLines.push(`${t.calendar.waterLabel}: ${rec.waterCups} ${t.common.cupsUnit}`);
+        notesLines.push(`${t.calendar.mealsLabel}: ${rec.meals.length}`);
+      }
+
+      const existingId = updatedEventIds[dateKey] ?? rec?.systemCalendarEventId;
+      const savedId = await upsertCalendarEvent(calendar, existingId, {
+        title,
+        startDate: start,
+        endDate: end,
+        notes: notesLines.join('\n'),
+        alarms,
+      });
+      updatedEventIds[dateKey] = savedId;
+    }
+
+    // 第 8 天 09:00 写入到期重新设置提醒
+    const renewalDay = addDays(parseDateKey(plan.weekEndDate), 1);
+    const renewalStart = new Date(
+      renewalDay.getFullYear(),
+      renewalDay.getMonth(),
+      renewalDay.getDate(),
+      9,
+      0,
+      0,
+      0
+    );
+    const renewalEnd = new Date(renewalStart.getTime() + 30 * 60 * 1000);
+    const renewalNotes = formatTemplate(t.notifications.cycleRenewalBody, {
+      startDate: plan.weekStartDate,
+      endDate: plan.weekEndDate,
+    });
+
+    const renewalEventId = await upsertCalendarEvent(calendar, plan.systemCalendarRenewalEventId, {
+      title: t.notifications.cycleRenewalTitle,
+      startDate: renewalStart,
+      endDate: renewalEnd,
+      notes: renewalNotes,
+      alarms: [{ relativeOffset: 0 }],
+    });
+
+    return {
+      synced: true,
+      calendarId: calendar.id,
+      eventIds: updatedEventIds,
+      renewalEventId,
+    };
+  } catch {
+    return { synced: false, eventIds: {} };
+  }
+}
+
+/**
+ * 更新某一天的 16+8 打卡结果到系统日历（若该日已由整周同步创建事件，则原地更新状态与备注）。
  */
 export async function syncDailyRecordToSystemCalendar(
   record: DailyRecord,
   language: SupportedLanguage,
-  preferredCalendarId?: string
+  preferredCalendarId?: string,
+  timeFormat: TimeFormat = '24h',
+  existingEventId?: string
 ): Promise<{ calendarId?: string; eventId?: string; synced: boolean }> {
   if (Platform.OS === 'web') {
     return { synced: false };
@@ -93,82 +236,35 @@ export async function syncDailyRecordToSystemCalendar(
     const t = getTranslation(language);
     const { start, end } = buildWindowBounds(record.date, record.plannedStartMinutes);
     const statusLabel = record.completed ? t.calendar.statusCompleted : t.calendar.statusIncomplete;
-    const rangeText = `${formatMinutes(record.plannedStartMinutes)} - ${formatMinutes(record.plannedEndMinutes)}`;
-    const title = `${t.appName} · 16+8 (${statusLabel})`;
+    const rangeText = `${formatMinutes(record.plannedStartMinutes, timeFormat)} - ${formatMinutes(
+      record.plannedEndMinutes,
+      timeFormat
+    )}`;
+    const title = `${t.appName} · ${statusLabel} (${rangeText})`;
     const notes = [
       `${t.calendar.windowRange}: ${rangeText}`,
       `${t.calendar.waterLabel}: ${record.waterCups} ${t.common.cupsUnit}`,
       `${t.calendar.mealsLabel}: ${record.meals.length}`,
     ].join('\n');
 
-    // 若已存在旧事件，尝试更新；否则新建
-    if (record.systemCalendarEventId) {
-      try {
-        const existingEvent = await Calendar.ExpoCalendarEvent.get(record.systemCalendarEventId);
-        await existingEvent.update({
-          title,
-          startDate: start,
-          endDate: end,
-          notes,
-          alarms: [{ relativeOffset: -15 }, { relativeOffset: 0 }],
-        });
-        return {
-          calendarId: calendar.id,
-          eventId: existingEvent.id,
-          synced: true,
-        };
-      } catch {
-        // 旧事件可能已被用户手动删除，重新创建
+    const savedId = await upsertCalendarEvent(
+      calendar,
+      existingEventId ?? record.systemCalendarEventId,
+      {
+        title,
+        startDate: start,
+        endDate: end,
+        notes,
+        alarms: buildWindowCalendarAlarms(),
       }
-    }
-
-    const createdEvent = await calendar.createEvent({
-      title,
-      startDate: start,
-      endDate: end,
-      notes,
-      alarms: [{ relativeOffset: -15 }, { relativeOffset: 0 }],
-    });
+    );
 
     return {
       calendarId: calendar.id,
-      eventId: createdEvent.id,
+      eventId: savedId,
       synced: true,
     };
   } catch {
     return { synced: false };
-  }
-}
-
-/**
- * 为本周 7 天批量写入“进食结束提醒”日历闹铃（特别用于 iOS 闹钟同步兜底）
- */
-export async function syncWeeklyEndAlarmsToCalendar(
-  dateKeys: string[],
-  startMinutes: number,
-  language: SupportedLanguage,
-  preferredCalendarId?: string
-): Promise<boolean> {
-  if (Platform.OS === 'web') return false;
-  try {
-    const calendar = await resolveWritableCalendar(preferredCalendarId);
-    if (!calendar) return false;
-    const t = getTranslation(language);
-
-    for (const dateKey of dateKeys) {
-      const { end } = buildWindowBounds(dateKey, startMinutes);
-      if (end.getTime() <= Date.now()) continue;
-      const alarmEnd = new Date(end.getTime() + 15 * 60 * 1000);
-      await calendar.createEvent({
-        title: `⏰ ${t.appName} - ${t.notifications.windowEndTitle}`,
-        startDate: end,
-        endDate: alarmEnd,
-        notes: t.notifications.windowEndBody,
-        alarms: [{ relativeOffset: 0 }],
-      });
-    }
-    return true;
-  } catch {
-    return false;
   }
 }

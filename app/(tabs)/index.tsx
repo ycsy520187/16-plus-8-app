@@ -19,15 +19,23 @@ import { formatTemplate } from '@/src/i18n';
 import { captureMealPhoto, pickMealPhotoFromLibrary } from '@/src/services/media';
 import { Theme } from '@/src/theme';
 import type { MealPhoto } from '@/src/types';
-import { formatFullTimestamp, formatIsoTime, formatMinutes } from '@/src/utils/time';
+import {
+  formatFullTimestamp,
+  formatIsoTime,
+  formatMinutes,
+  getCycleDayNumber,
+  getCycleRemainingDays,
+} from '@/src/utils/time';
 
 export default function TodayScreen() {
   const router = useRouter();
   const {
+    now,
     state,
     t,
-    currentWeekId,
     currentWeekPlan,
+    upcomingWeekPlan,
+    lastExpiredPlan,
     todayKey,
     todayRecord,
     liveStatus,
@@ -38,7 +46,7 @@ export default function TodayScreen() {
     deleteMealPhoto,
     markMealPhotoMissing,
     triggerAlarmSync,
-    syncDayToSystemCalendar,
+    syncCurrentWeekToSystemCalendar,
   } = useApp();
 
   const [pendingPhotoUri, setPendingPhotoUri] = useState<string | null>(null);
@@ -94,7 +102,7 @@ export default function TodayScreen() {
   };
 
   const handleSyncAlarm = async () => {
-    const res = await triggerAlarmSync();
+    const res = await triggerAlarmSync('both');
     if (!res) return;
     if (Platform.OS === 'web') {
       showToast(res.message);
@@ -104,9 +112,12 @@ export default function TodayScreen() {
   };
 
   const handleSyncCalendar = async () => {
-    const ok = await syncDayToSystemCalendar(todayKey);
+    const ok = await syncCurrentWeekToSystemCalendar();
     showToast(ok ? t.today.calendarSyncedToast : t.common.denied);
   };
+
+  const cycleDay = currentWeekPlan ? getCycleDayNumber(currentWeekPlan, now) : 0;
+  const remainingDays = currentWeekPlan ? getCycleRemainingDays(currentWeekPlan, now) : 0;
 
   const windowRangeText = currentWeekPlan
     ? `${formatMinutes(currentWeekPlan.startMinutes, timeFormat)} – ${formatMinutes(currentWeekPlan.endMinutes, timeFormat)}`
@@ -138,7 +149,12 @@ export default function TodayScreen() {
               currentWeekPlan ? styles.lockChipTextActive : styles.lockChipTextWarn,
             ]}
           >
-            {currentWeekPlan ? `🔒 ${currentWeekId} ${t.common.locked}` : `⚠️ ${t.common.unlocked}`}
+            {currentWeekPlan
+              ? `🔒 ${formatTemplate(t.weekly.cycleDayProgress, { day: cycleDay })} · ${formatTemplate(
+                  t.weekly.cycleRemainingTag,
+                  { days: remainingDays }
+                )}`
+              : `⚠️ ${t.common.unlocked}`}
           </Text>
         </View>
       </View>
@@ -149,19 +165,53 @@ export default function TodayScreen() {
         </View>
       ) : null}
 
-      {/* 若本周尚未锁定时间计划，先引导去周考核锁定 */}
+      {/* 若当前没有进行中的 7 天周期，展示到期提醒 / 待开启预告 / 自定义开启引导 */}
       {!currentWeekPlan ? (
-        <View style={styles.setupCard}>
-          <Text style={styles.setupEmoji}>🔥</Text>
-          <Text style={styles.setupTitle}>{t.today.needWeeklyPlanTitle}</Text>
-          <Text style={styles.setupDesc}>{t.today.needWeeklyPlanDesc}</Text>
-          <Pressable
-            style={styles.primaryBtn}
-            onPress={() => router.push('/(tabs)/weekly')}
-          >
-            <Text style={styles.primaryBtnText}>{t.today.goSetWeeklyPlan}</Text>
-          </Pressable>
-        </View>
+        upcomingWeekPlan ? (
+          <View style={styles.setupCard}>
+            <Text style={styles.setupEmoji}>🗓️</Text>
+            <Text style={styles.setupTitle}>{t.today.upcomingNoticeTitle}</Text>
+            <Text style={styles.setupDesc}>
+              {formatTemplate(t.today.upcomingNoticeDesc, {
+                startDate: upcomingWeekPlan.weekStartDate,
+                endDate: upcomingWeekPlan.weekEndDate,
+                window: `${formatMinutes(upcomingWeekPlan.startMinutes, timeFormat)}–${formatMinutes(
+                  upcomingWeekPlan.endMinutes,
+                  timeFormat
+                )}`,
+              })}
+            </Text>
+            <View style={styles.syncRow}>
+              <Pressable style={styles.outlineBtn} onPress={handleSyncAlarm}>
+                <Text style={styles.outlineBtnText}>⏰ {t.today.syncAlarmBtn}</Text>
+              </Pressable>
+              <Pressable style={styles.outlineBtn} onPress={handleSyncCalendar}>
+                <Text style={styles.outlineBtnText}>📅 {t.calendar.syncSystemCalendarBtn}</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.setupCard}>
+            <Text style={styles.setupEmoji}>{lastExpiredPlan ? '📅' : '🔥'}</Text>
+            <Text style={styles.setupTitle}>
+              {lastExpiredPlan ? t.today.expiredNoticeTitle : t.today.needWeeklyPlanTitle}
+            </Text>
+            <Text style={styles.setupDesc}>
+              {lastExpiredPlan
+                ? formatTemplate(t.today.expiredNoticeDesc, {
+                    startDate: lastExpiredPlan.weekStartDate,
+                    endDate: lastExpiredPlan.weekEndDate,
+                  })
+                : t.today.needWeeklyPlanDesc}
+            </Text>
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={() => router.push('/(tabs)/weekly')}
+            >
+              <Text style={styles.primaryBtnText}>{t.today.goSetWeeklyPlan}</Text>
+            </Pressable>
+          </View>
+        )
       ) : (
         <View style={styles.card}>
           <CountdownRing
@@ -215,16 +265,14 @@ export default function TodayScreen() {
             </View>
           )}
 
-          {/* 闹钟与系统日历快捷同步 */}
+          {/* 闹钟与整周系统日历快捷同步 */}
           <View style={styles.syncRow}>
             <Pressable style={styles.outlineBtn} onPress={handleSyncAlarm}>
               <Text style={styles.outlineBtnText}>⏰ {t.today.syncAlarmBtn}</Text>
             </Pressable>
-            {todayRecord ? (
-              <Pressable style={styles.outlineBtn} onPress={handleSyncCalendar}>
-                <Text style={styles.outlineBtnText}>📅 {t.calendar.syncSystemCalendarBtn}</Text>
-              </Pressable>
-            ) : null}
+            <Pressable style={styles.outlineBtn} onPress={handleSyncCalendar}>
+              <Text style={styles.outlineBtnText}>📅 {t.calendar.syncSystemCalendarBtn}</Text>
+            </Pressable>
           </View>
         </View>
       )}

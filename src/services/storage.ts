@@ -1,7 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { detectDeviceLanguage } from '@/src/i18n';
 import type { AppSettings, PersistedAppState } from '@/src/types';
-import { getCurrentWeekRange } from '@/src/utils/time';
+import {
+  findActiveWeeklyPlan,
+  getCurrentWeekRange,
+  getCycleRangeFromStart,
+  getDateKey,
+} from '@/src/utils/time';
 
 const STORAGE_KEY = '@sixteen_plus_eight_state_v1';
 
@@ -10,7 +15,7 @@ export function createDefaultSettings(): AppSettings {
     language: detectDeviceLanguage(),
     timeFormat: '24h',
     eatingNotificationsEnabled: true,
-    warningLeadMinutes: [60, 30, 15],
+    warningLeadMinutes: [],
     calendarSyncEnabled: false,
     albumName: '16+8',
     saveToDedicatedAlbum: true,
@@ -35,17 +40,52 @@ export function createInitialState(): PersistedAppState {
 }
 
 /**
- * 若当前已经进入新的一周，且存在针对本周的下周预约计划，自动激活并锁定本周计划。
+ * 若当前已到达预约的下一周期起始日且当前没有活跃周期，自动激活并锁定新的 7 天周期。
  */
 export function promoteNextWeekDraftIfDue(
   state: PersistedAppState,
   now: Date = new Date()
 ): PersistedAppState {
-  const { weekId, startDate, endDate } = getCurrentWeekRange(now);
   const draft = state.nextWeekDraft;
   if (!draft) return state;
 
-  if (draft.targetWeekId === weekId && !state.weeklyPlans[weekId]) {
+  const todayKey = getDateKey(now);
+  const activePlan = findActiveWeeklyPlan(state.weeklyPlans, now);
+
+  // 新版自定义起始日草稿
+  if (draft.startDate) {
+    const range = getCycleRangeFromStart(draft.startDate);
+    // 已完全过期（连第 7 天都过了），自动清理草稿，等待主人重新开启
+    if (todayKey > range.endDate) {
+      return {
+        ...state,
+        nextWeekDraft: null,
+      };
+    }
+    if (!activePlan && todayKey >= range.startDate && !state.weeklyPlans[range.weekId]) {
+      return {
+        ...state,
+        weeklyPlans: {
+          ...state.weeklyPlans,
+          [range.weekId]: {
+            weekId: range.weekId,
+            weekStartDate: range.startDate,
+            weekEndDate: range.endDate,
+            startMinutes: draft.startMinutes,
+            endMinutes: draft.endMinutes,
+            targetDays: draft.targetDays,
+            lockedAt: now.toISOString(),
+          },
+        },
+        nextWeekDraft: null,
+      };
+    }
+    return state;
+  }
+
+  // 向后兼容旧版基于 ISO 周 ID 的预约草稿
+  const { weekId, startDate, endDate } = getCurrentWeekRange(now);
+  if (draft.targetWeekId === weekId && !activePlan && !state.weeklyPlans[weekId]) {
     return {
       ...state,
       weeklyPlans: {
@@ -64,7 +104,6 @@ export function promoteNextWeekDraftIfDue(
     };
   }
 
-  // 如果预约的是更早的过期周，自动清理
   if (draft.targetWeekId < weekId) {
     return {
       ...state,

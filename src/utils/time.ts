@@ -2,6 +2,7 @@ import type { DailyRecord, LiveWindowStatus, TimeFormat, WeeklyPlan } from '@/sr
 
 export const EATING_WINDOW_MINUTES = 8 * 60; // 480 分钟（8小时进食窗口）
 export const FASTING_WINDOW_MINUTES = 16 * 60; // 960 分钟（16小时休息窗口）
+export const CYCLE_DAYS = 7; // 用户自定义一周固定连续 7 天
 
 export function pad2(n: number): string {
   return String(Math.floor(Math.abs(n))).padStart(2, '0');
@@ -67,7 +68,7 @@ export function getNextWeekInfo(now: Date = new Date()): {
   };
 }
 
-/** 计算本周一与本周日的 YYYY-MM-DD */
+/** 计算本周一与本周日的 YYYY-MM-DD（保留兼容） */
 export function getCurrentWeekRange(now: Date = new Date()): {
   weekId: string;
   startDate: string;
@@ -82,6 +83,109 @@ export function getCurrentWeekRange(now: Date = new Date()): {
     endDate: getDateKey(sunday),
     dateKeys: getWeekDateKeys(now),
   };
+}
+
+/** 根据用户自定义的起始日期生成连续 7 天 YYYY-MM-DD 数组 */
+export function getCycleDateKeys(startDateKey: string): string[] {
+  const start = parseDateKey(startDateKey);
+  return Array.from({ length: CYCLE_DAYS }, (_, i) => getDateKey(addDays(start, i)));
+}
+
+/** 根据用户自定义的起始日期计算完整 7 天周期信息（含到期次日 renewalDateKey） */
+export function getCycleRangeFromStart(startDateKey: string): {
+  weekId: string;
+  startDate: string;
+  endDate: string;
+  dateKeys: string[];
+  renewalDateKey: string;
+} {
+  const start = parseDateKey(startDateKey);
+  const normalizedStart = getDateKey(start);
+  const end = addDays(start, CYCLE_DAYS - 1);
+  const renewal = addDays(start, CYCLE_DAYS);
+  return {
+    weekId: `cycle_${normalizedStart}`,
+    startDate: normalizedStart,
+    endDate: getDateKey(end),
+    dateKeys: getCycleDateKeys(normalizedStart),
+    renewalDateKey: getDateKey(renewal),
+  };
+}
+
+/** 根据当前周期推算下一自定义 7 天周期的默认起止范围 */
+export function getNextCycleRange(
+  currentPlan?: WeeklyPlan,
+  now: Date = new Date()
+): {
+  weekId: string;
+  startDate: string;
+  endDate: string;
+  dateKeys: string[];
+  renewalDateKey: string;
+} {
+  const nextStart = currentPlan
+    ? getDateKey(addDays(parseDateKey(currentPlan.weekEndDate), 1))
+    : getDateKey(addDays(now, CYCLE_DAYS));
+  return getCycleRangeFromStart(nextStart);
+}
+
+/** 查找当前日期正处于进行中的已锁定 7 天周期 */
+export function findActiveWeeklyPlan(
+  weeklyPlans: Record<string, WeeklyPlan>,
+  now: Date = new Date()
+): WeeklyPlan | undefined {
+  const todayKey = getDateKey(now);
+  const matches = Object.values(weeklyPlans).filter(
+    (plan) => plan.weekStartDate <= todayKey && todayKey <= plan.weekEndDate
+  );
+  if (matches.length === 0) return undefined;
+  return matches.sort((a, b) => (a.lockedAt < b.lockedAt ? 1 : -1))[0];
+}
+
+/** 查找已锁定但尚未开始的未来 7 天周期（例如用户自定义从明天开始） */
+export function findUpcomingWeeklyPlan(
+  weeklyPlans: Record<string, WeeklyPlan>,
+  now: Date = new Date()
+): WeeklyPlan | undefined {
+  const todayKey = getDateKey(now);
+  const upcoming = Object.values(weeklyPlans).filter((plan) => plan.weekStartDate > todayKey);
+  if (upcoming.length === 0) return undefined;
+  return upcoming.sort((a, b) => (a.weekStartDate > b.weekStartDate ? 1 : -1))[0];
+}
+
+/** 查找最近一个已经到期结束的历史 7 天周期 */
+export function findLastExpiredWeeklyPlan(
+  weeklyPlans: Record<string, WeeklyPlan>,
+  now: Date = new Date()
+): WeeklyPlan | undefined {
+  const todayKey = getDateKey(now);
+  const expired = Object.values(weeklyPlans).filter((plan) => plan.weekEndDate < todayKey);
+  if (expired.length === 0) return undefined;
+  return expired.sort((a, b) => (a.weekEndDate < b.weekEndDate ? 1 : -1))[0];
+}
+
+/** 返回某个日期对应的周一=0 ... 周日=6 索引，用于自定义起始日下的星期标签 */
+export function getWeekdayMon0Index(dateKey: string): number {
+  const d = parseDateKey(dateKey);
+  return (d.getDay() + 6) % 7;
+}
+
+/** 返回周期剩余天数（含今天，最小为 0） */
+export function getCycleRemainingDays(plan: WeeklyPlan, now: Date = new Date()): number {
+  const today = parseDateKey(getDateKey(now));
+  const end = parseDateKey(plan.weekEndDate);
+  const diffDays = Math.floor((end.getTime() - today.getTime()) / 86400000) + 1;
+  return Math.max(0, diffDays);
+}
+
+/** 计算给定日期属于计划的第几天（1~7），若未开始返回 0，已结束返回 8 */
+export function getCycleDayNumber(plan: WeeklyPlan, now: Date = new Date()): number {
+  const today = parseDateKey(getDateKey(now));
+  const start = parseDateKey(plan.weekStartDate);
+  const diff = Math.floor((today.getTime() - start.getTime()) / 86400000) + 1;
+  if (diff < 1) return 0;
+  if (diff > CYCLE_DAYS) return CYCLE_DAYS + 1;
+  return diff;
 }
 
 /** 由开始分钟自动推算 8 小时后的结束分钟（0~1439） */
@@ -267,7 +371,7 @@ export function calculateTotalCompletedDays(dailyRecords: Record<string, DailyRe
   return Object.values(dailyRecords).filter((r) => r.completed).length;
 }
 
-/** 获取指定周的达标天数统计 */
+/** 获取指定周的达标天数统计（兼容自定义起始日 7 天周期与旧 ISO 周记录） */
 export function getWeekAssessmentStats(
   weekId: string,
   plan: WeeklyPlan | undefined,
@@ -279,7 +383,15 @@ export function getWeekAssessmentStats(
   totalMeals: number;
   totalWaterCups: number;
 } {
-  const records = Object.values(dailyRecords).filter((r) => r.weekId === weekId);
+  const records = Object.values(dailyRecords).filter((r) => {
+    if (plan) {
+      return (
+        r.weekId === plan.weekId ||
+        (r.date >= plan.weekStartDate && r.date <= plan.weekEndDate)
+      );
+    }
+    return r.weekId === weekId;
+  });
   const completedDays = records.filter((r) => r.completed).length;
   const targetDays = plan?.targetDays ?? 5;
   const totalMeals = records.reduce((acc, r) => acc + r.meals.length, 0);

@@ -3,29 +3,37 @@ export type SupportedLanguage = 'zh-CN' | 'en-US' | 'ja-JP' | 'ko-KR';
 export type TimeFormat = '24h' | '12h';
 
 /**
- * 周考核周期计划（周一至周日为一个考核周期）
- * 一旦锁定，本周内禁止修改起止时间，仅可提前预约下周新时间。
+ * 周考核周期计划（用户自定义起始日期的连续 7 天为一个考核周期）
+ * 一旦锁定，本 7 天周期内禁止修改起止时间，到期结束后提醒重新开启，也可提前预约下一周期。
  */
 export interface WeeklyPlan {
-  /** ISO 周标识，例如 "2026-W48" */
+  /** 周期唯一标识，自定义周期为 "cycle_YYYY-MM-DD"（兼容旧 ISO 周标识如 "2026-W48"） */
   weekId: string;
-  /** 本周周一日期 "YYYY-MM-DD" */
+  /** 本周期第 1 天日期 "YYYY-MM-DD"（由用户自定义） */
   weekStartDate: string;
-  /** 本周周日日期 "YYYY-MM-DD" */
+  /** 本周期第 7 天日期 "YYYY-MM-DD"（自动为起始日 + 6 天） */
   weekEndDate: string;
   /** 每日进食开始时间（从 00:00 起的分钟数，如 10:00 => 600） */
   startMinutes: number;
   /** 每日进食结束时间（从 00:00 起的分钟数，固定为 (startMinutes + 480) % 1440） */
   endMinutes: number;
-  /** 锁定时间戳（存在即表示本周已锁定，不可再改） */
+  /** 锁定时间戳（存在即表示本周期已锁定，不可再改） */
   lockedAt: string;
   /** 本周考核目标达标天数（默认 5 天，最多 7 天） */
   targetDays: number;
+  /** 整周 7 天写入手机系统日历后的事件 ID 映射（key: YYYY-MM-DD -> eventId） */
+  systemCalendarEventIds?: Record<string, string>;
+  /** 周期到期后次日“重新设置下一周”的系统日历提醒事件 ID */
+  systemCalendarRenewalEventId?: string;
 }
 
-/** 下周预约计划（下周一 00:00 自动生效并锁定） */
+/** 下周预约计划（当前 7 天周期到期后的次日 00:00 自动生效并锁定） */
 export interface NextWeekDraft {
   targetWeekId: string;
+  /** 下一周期起始日期 "YYYY-MM-DD"（默认衔接在当前周期结束次日） */
+  startDate?: string;
+  /** 下一周期结束日期 "YYYY-MM-DD" */
+  endDate?: string;
   startMinutes: number;
   endMinutes: number;
   targetDays: number;

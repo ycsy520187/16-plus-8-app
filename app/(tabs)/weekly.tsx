@@ -2,14 +2,23 @@ import React, { useMemo, useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useApp } from '@/src/context/AppContext';
+import { formatTemplate } from '@/src/i18n';
 import { Theme } from '@/src/theme';
 import {
+  addDays,
   calcEndMinutes,
   formatMinutes,
-  getCurrentWeekRange,
+  getCycleDateKeys,
+  getCycleDayNumber,
+  getCycleRangeFromStart,
+  getCycleRemainingDays,
+  getDateKey,
+  getNextCycleRange,
   getNextWeekInfo,
   getPresetStartOptions,
   getWeekAssessmentStats,
+  getWeekdayMon0Index,
+  parseDateKey,
 } from '@/src/utils/time';
 
 const PRESET_STARTS = getPresetStartOptions();
@@ -20,43 +29,75 @@ export default function WeeklyScreen() {
     now,
     state,
     t,
+    todayKey,
     currentWeekId,
     currentWeekPlan,
+    upcomingWeekPlan,
+    lastExpiredPlan,
     lockCurrentWeekPlan,
     saveNextWeekDraft,
     triggerAlarmSync,
+    syncCurrentWeekToSystemCalendar,
   } = useApp();
 
   const timeFormat = state.settings.timeFormat;
-  const currentRange = useMemo(() => getCurrentWeekRange(now), [now]);
-  const nextWeekInfo = useMemo(() => getNextWeekInfo(now), [now]);
+  const displayedPlan = currentWeekPlan ?? upcomingWeekPlan;
 
+  const [customStartDate, setCustomStartDate] = useState<string>(todayKey);
   const [selectedStart, setSelectedStart] = useState<number>(10 * 60); // 默认 10:00-18:00
   const [selectedTargetDays, setSelectedTargetDays] = useState<number>(5);
 
+  const customRange = useMemo(() => getCycleRangeFromStart(customStartDate), [customStartDate]);
+  const nextCycleRange = useMemo(
+    () => getNextCycleRange(displayedPlan, now),
+    [displayedPlan, now]
+  );
+  const nextMondayKey = useMemo(() => getNextWeekInfo(now).mondayKey, [now]);
+  const tomorrowKey = useMemo(() => getDateKey(addDays(now, 1)), [now]);
+
   const [nextStart, setNextStart] = useState<number>(
-    state.nextWeekDraft?.startMinutes ?? currentWeekPlan?.startMinutes ?? 10 * 60
+    state.nextWeekDraft?.startMinutes ?? displayedPlan?.startMinutes ?? 10 * 60
   );
   const [nextTargetDays, setNextTargetDays] = useState<number>(
-    state.nextWeekDraft?.targetDays ?? currentWeekPlan?.targetDays ?? 5
+    state.nextWeekDraft?.targetDays ?? displayedPlan?.targetDays ?? 5
   );
   const [nextSavedMsg, setNextSavedMsg] = useState<string | null>(null);
+  const [calSyncHint, setCalSyncHint] = useState<string | null>(null);
+
+  const activeCycleDateKeys = useMemo(
+    () =>
+      displayedPlan
+        ? getCycleDateKeys(displayedPlan.weekStartDate)
+        : customRange.dateKeys,
+    [displayedPlan, customRange.dateKeys]
+  );
 
   const currentStats = useMemo(
-    () => getWeekAssessmentStats(currentWeekId, currentWeekPlan, state.dailyRecords),
-    [currentWeekId, currentWeekPlan, state.dailyRecords]
+    () =>
+      getWeekAssessmentStats(
+        displayedPlan?.weekId ?? currentWeekId,
+        displayedPlan,
+        state.dailyRecords
+      ),
+    [displayedPlan, currentWeekId, state.dailyRecords]
   );
 
   const historyWeeks = useMemo(() => {
+    const activeId = displayedPlan?.weekId;
     return Object.values(state.weeklyPlans)
-      .filter((p) => p.weekId !== currentWeekId)
-      .sort((a, b) => (a.weekId < b.weekId ? 1 : -1));
-  }, [state.weeklyPlans, currentWeekId]);
+      .filter((p) => p.weekId !== activeId)
+      .sort((a, b) => (a.weekStartDate < b.weekStartDate ? 1 : -1));
+  }, [state.weeklyPlans, displayedPlan]);
+
+  const shiftStartDate = (deltaDays: number) => {
+    const next = addDays(parseDateKey(customStartDate), deltaDays);
+    setCustomStartDate(getDateKey(next));
+  };
 
   const executeLock = async () => {
-    const ok = await lockCurrentWeekPlan(selectedStart, selectedTargetDays);
-    if (ok && state.settings.alarmSyncEnabled && Platform.OS !== 'web') {
-      await triggerAlarmSync();
+    const createdPlan = await lockCurrentWeekPlan(selectedStart, selectedTargetDays, customStartDate);
+    if (createdPlan && state.settings.alarmSyncEnabled && Platform.OS !== 'web') {
+      await triggerAlarmSync('both', createdPlan);
     }
   };
 
@@ -65,7 +106,11 @@ export default function WeeklyScreen() {
       void executeLock();
       return;
     }
-    Alert.alert(t.weekly.lockConfirmTitle, t.weekly.lockConfirmMessage, [
+    const msg = formatTemplate(t.weekly.lockConfirmMessage, {
+      startDate: customRange.startDate,
+      endDate: customRange.endDate,
+    });
+    Alert.alert(t.weekly.lockConfirmTitle, msg, [
       { text: t.common.cancel, style: 'cancel' },
       {
         text: t.common.confirm,
@@ -78,54 +123,164 @@ export default function WeeklyScreen() {
   };
 
   const handleSaveNextWeek = () => {
-    saveNextWeekDraft(nextStart, nextTargetDays);
+    saveNextWeekDraft(nextStart, nextTargetDays, nextCycleRange.startDate);
     setNextSavedMsg(
-      `${t.weekly.nextWeekSaved}: ${formatMinutes(nextStart, timeFormat)} – ${formatMinutes(
-        calcEndMinutes(nextStart),
+      `${t.weekly.nextWeekSaved}: ${nextCycleRange.startDate} ~ ${nextCycleRange.endDate} · ${formatMinutes(
+        nextStart,
         timeFormat
-      )}`
+      )} – ${formatMinutes(calcEndMinutes(nextStart), timeFormat)}`
     );
   };
 
+  const handleSyncWeekCalendar = async () => {
+    const ok = await syncCurrentWeekToSystemCalendar(displayedPlan);
+    setCalSyncHint(ok ? t.today.calendarSyncedToast : t.common.denied);
+    setTimeout(() => setCalSyncHint(null), 3200);
+  };
+
+  const dayNumber = currentWeekPlan ? getCycleDayNumber(currentWeekPlan, now) : 0;
+  const remainingDays = currentWeekPlan ? getCycleRemainingDays(currentWeekPlan, now) : 0;
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      {/* 上一周期已到期提醒横幅 */}
+      {!displayedPlan && lastExpiredPlan ? (
+        <View style={styles.expiredBanner}>
+          <Text style={styles.expiredTitle}>📅 {t.today.expiredNoticeTitle}</Text>
+          <Text style={styles.expiredDesc}>
+            {formatTemplate(t.today.expiredNoticeDesc, {
+              startDate: lastExpiredPlan.weekStartDate,
+              endDate: lastExpiredPlan.weekEndDate,
+            })}
+          </Text>
+        </View>
+      ) : null}
+
       {/* 本周考核周期头卡片 */}
       <View style={styles.heroCard}>
         <View style={styles.heroTopRow}>
           <Text style={styles.weekTag}>
-            {t.weekly.currentWeekTag} · {currentRange.weekId}
+            {t.weekly.currentWeekTag}
+            {currentWeekPlan
+              ? ` · ${formatTemplate(t.weekly.cycleDayProgress, { day: dayNumber })}`
+              : ''}
           </Text>
-          <View style={[styles.badge, currentWeekPlan ? styles.badgeLocked : styles.badgeOpen]}>
+          <View style={[styles.badge, displayedPlan ? styles.badgeLocked : styles.badgeOpen]}>
             <Text
               style={[
                 styles.badgeText,
-                currentWeekPlan ? styles.badgeTextLocked : styles.badgeTextOpen,
+                displayedPlan ? styles.badgeTextLocked : styles.badgeTextOpen,
               ]}
             >
-              {currentWeekPlan ? `🔒 ${t.common.locked}` : `🔓 ${t.common.unlocked}`}
+              {displayedPlan
+                ? currentWeekPlan
+                  ? `🔒 ${formatTemplate(t.weekly.cycleRemainingTag, { days: remainingDays })}`
+                  : `🔒 ${t.common.locked}`
+                : `🔓 ${t.common.unlocked}`}
             </Text>
           </View>
         </View>
         <Text style={styles.dateRange}>
-          {currentRange.startDate} ~ {currentRange.endDate}
+          {displayedPlan
+            ? `${displayedPlan.weekStartDate} ~ ${displayedPlan.weekEndDate}`
+            : `${customRange.startDate} ~ ${customRange.endDate}`}
         </Text>
 
-        {currentWeekPlan ? (
+        {displayedPlan ? (
           <View style={styles.lockedWindowBox}>
             <Text style={styles.lockedRangeBig}>
-              {formatMinutes(currentWeekPlan.startMinutes, timeFormat)} –{' '}
-              {formatMinutes(currentWeekPlan.endMinutes, timeFormat)}
+              {formatMinutes(displayedPlan.startMinutes, timeFormat)} –{' '}
+              {formatMinutes(displayedPlan.endMinutes, timeFormat)}
             </Text>
             <Text style={styles.lockedBannerTitle}>🔒 {t.weekly.lockedBannerTitle}</Text>
-            <Text style={styles.lockedBannerDesc}>{t.weekly.lockedBannerDesc}</Text>
+            <Text style={styles.lockedBannerDesc}>
+              {formatTemplate(t.weekly.lockedBannerDesc, {
+                startDate: displayedPlan.weekStartDate,
+                endDate: displayedPlan.weekEndDate,
+              })}
+            </Text>
           </View>
         ) : null}
       </View>
 
-      {/* 未锁定：选择本周时间并锁定 */}
-      {!currentWeekPlan ? (
+      {/* 未锁定：用户自定义起始日期（连续 7 天）与进食窗口 */}
+      {!displayedPlan ? (
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>{t.weekly.chooseStartTitle}</Text>
+          <Text style={styles.sectionTitle}>📆 {t.weekly.chooseStartDateTitle}</Text>
+
+          <View style={styles.dateStepperRow}>
+            <Pressable style={styles.stepBtn} onPress={() => shiftStartDate(-1)}>
+              <Text style={styles.stepBtnText}>‹</Text>
+            </Pressable>
+            <View style={styles.dateDisplayBox}>
+              <Text style={styles.dateDisplayMain}>
+                {customRange.startDate} ({t.weekdaysShort[getWeekdayMon0Index(customRange.startDate)]})
+              </Text>
+              <Text style={styles.dateDisplaySub}>
+                → {customRange.endDate} ({t.weekdaysShort[getWeekdayMon0Index(customRange.endDate)]})
+              </Text>
+            </View>
+            <Pressable style={styles.stepBtn} onPress={() => shiftStartDate(1)}>
+              <Text style={styles.stepBtnText}>›</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.quickDateRow}>
+            <Pressable
+              style={[styles.quickDateChip, customStartDate === todayKey && styles.quickDateActive]}
+              onPress={() => setCustomStartDate(todayKey)}
+            >
+              <Text
+                style={[
+                  styles.quickDateText,
+                  customStartDate === todayKey && styles.quickDateTextActive,
+                ]}
+              >
+                {t.weekly.startTodayBtn}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.quickDateChip,
+                customStartDate === tomorrowKey && styles.quickDateActive,
+              ]}
+              onPress={() => setCustomStartDate(tomorrowKey)}
+            >
+              <Text
+                style={[
+                  styles.quickDateText,
+                  customStartDate === tomorrowKey && styles.quickDateTextActive,
+                ]}
+              >
+                {t.weekly.startTomorrowBtn}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.quickDateChip,
+                customStartDate === nextMondayKey && styles.quickDateActive,
+              ]}
+              onPress={() => setCustomStartDate(nextMondayKey)}
+            >
+              <Text
+                style={[
+                  styles.quickDateText,
+                  customStartDate === nextMondayKey && styles.quickDateTextActive,
+                ]}
+              >
+                {t.weekly.startMondayBtn}
+              </Text>
+            </Pressable>
+          </View>
+
+          <Text style={styles.sectionSub}>
+            {formatTemplate(t.weekly.customCycleHint, {
+              startDate: customRange.startDate,
+              endDate: customRange.endDate,
+            })}
+          </Text>
+
+          <Text style={[styles.sectionTitle, { marginTop: 6 }]}>{t.weekly.chooseStartTitle}</Text>
           <Text style={styles.sectionSub}>{t.weekly.autoEndHint}</Text>
 
           <View style={styles.previewBox}>
@@ -133,7 +288,9 @@ export default function WeeklyScreen() {
               {formatMinutes(selectedStart, timeFormat)} →{' '}
               {formatMinutes(calcEndMinutes(selectedStart), timeFormat)}
             </Text>
-            <Text style={styles.previewSub}>8 {t.common.hoursUnit} / 16 {t.common.hoursUnit}</Text>
+            <Text style={styles.previewSub}>
+              8 {t.common.hoursUnit} / 16 {t.common.hoursUnit}
+            </Text>
           </View>
 
           <View style={styles.gridOptions}>
@@ -177,7 +334,7 @@ export default function WeeklyScreen() {
         </View>
       ) : (
         <>
-          {/* 已锁定：本周 7 天进度考核卡 */}
+          {/* 已锁定：自定义 7 天进度考核卡 */}
           <View style={styles.card}>
             <View style={styles.progressHeader}>
               <Text style={styles.sectionTitle}>{t.weekly.progressTitle}</Text>
@@ -201,18 +358,20 @@ export default function WeeklyScreen() {
             </View>
 
             <View style={styles.weekDotsRow}>
-              {currentRange.dateKeys.map((dk, idx) => {
+              {activeCycleDateKeys.map((dk) => {
                 const rec = state.dailyRecords[dk];
                 const done = !!rec?.completed;
                 const partial = !done && !!rec && (rec.meals.length > 0 || !!rec.actualStartAt);
+                const weekdayText = t.weekdaysShort[getWeekdayMon0Index(dk)];
                 return (
                   <View key={dk} style={styles.dayCol}>
-                    <Text style={styles.weekdayLabel}>{t.weekdaysShort[idx]}</Text>
+                    <Text style={styles.weekdayLabel}>{weekdayText}</Text>
                     <View
                       style={[
                         styles.dayDot,
                         done && styles.dayDotDone,
                         partial && styles.dayDotPartial,
+                        dk === todayKey && styles.dayDotToday,
                       ]}
                     >
                       <Text style={[styles.dayDotText, (done || partial) && { color: '#FFF' }]}>
@@ -236,15 +395,18 @@ export default function WeeklyScreen() {
                 <Text style={styles.miniStatLabel}>{t.weekly.waterCount}</Text>
               </View>
             </View>
+
+            <Pressable style={styles.syncWeekBtn} onPress={handleSyncWeekCalendar}>
+              <Text style={styles.syncWeekBtnText}>📅 {t.weekly.syncWeekCalendarBtn}</Text>
+            </Pressable>
+            {calSyncHint ? <Text style={styles.savedInline}>{calSyncHint}</Text> : null}
           </View>
 
-          {/* 预约下周时间卡片 */}
+          {/* 预约下一 7 天周期卡片 */}
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>
-              📆 {t.weekly.nextWeekTitle} ({nextWeekInfo.weekId})
-            </Text>
+            <Text style={styles.sectionTitle}>📆 {t.weekly.nextWeekTitle}</Text>
             <Text style={styles.sectionSub}>
-              {nextWeekInfo.mondayKey} ~ {nextWeekInfo.sundayKey} · {t.weekly.nextWeekDesc}
+              {nextCycleRange.startDate} ~ {nextCycleRange.endDate} · {t.weekly.nextWeekDesc}
             </Text>
 
             <View style={styles.previewBox}>
@@ -255,6 +417,9 @@ export default function WeeklyScreen() {
               {state.nextWeekDraft ? (
                 <Text style={styles.savedDraftTag}>
                   ✅ {t.weekly.nextWeekSaved}:{' '}
+                  {state.nextWeekDraft.startDate
+                    ? `${state.nextWeekDraft.startDate} ~ ${state.nextWeekDraft.endDate} · `
+                    : ''}
                   {formatMinutes(state.nextWeekDraft.startMinutes, timeFormat)} –{' '}
                   {formatMinutes(state.nextWeekDraft.endMinutes, timeFormat)}
                 </Text>
@@ -315,7 +480,7 @@ export default function WeeklyScreen() {
               <View key={plan.weekId} style={styles.historyRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.historyWeekId}>
-                    {plan.weekId} ({plan.weekStartDate} ~ {plan.weekEndDate})
+                    {plan.weekStartDate} ~ {plan.weekEndDate}
                   </Text>
                   <Text style={styles.historySub}>
                     {formatMinutes(plan.startMinutes, timeFormat)} –{' '}
@@ -355,6 +520,24 @@ const styles = StyleSheet.create({
     maxWidth: 560,
     alignSelf: 'center',
   },
+  expiredBanner: {
+    backgroundColor: Theme.warningLight,
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#D4D4D8',
+    gap: 4,
+  },
+  expiredTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: Theme.text,
+  },
+  expiredDesc: {
+    fontSize: 12,
+    color: Theme.textSecondary,
+    lineHeight: 18,
+  },
   heroCard: {
     backgroundColor: '#000000',
     borderRadius: 20,
@@ -365,11 +548,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   weekTag: {
     color: '#F8FAFC',
     fontSize: 15,
     fontWeight: '800',
+    flex: 1,
   },
   dateRange: {
     color: '#94A3B8',
@@ -445,6 +630,73 @@ const styles = StyleSheet.create({
     color: Theme.textSecondary,
     lineHeight: 18,
   },
+  dateStepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  stepBtn: {
+    width: 42,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: Theme.bg,
+    borderWidth: 1,
+    borderColor: Theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepBtnText: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: Theme.text,
+    lineHeight: 26,
+  },
+  dateDisplayBox: {
+    flex: 1,
+    backgroundColor: Theme.bg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Theme.border,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  dateDisplayMain: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Theme.text,
+  },
+  dateDisplaySub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Theme.textSecondary,
+    marginTop: 2,
+  },
+  quickDateRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  quickDateChip: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: Theme.bg,
+    borderWidth: 1,
+    borderColor: Theme.border,
+    alignItems: 'center',
+  },
+  quickDateActive: {
+    backgroundColor: Theme.primary,
+    borderColor: Theme.primary,
+  },
+  quickDateText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Theme.text,
+  },
+  quickDateTextActive: {
+    color: '#FFFFFF',
+  },
   previewBox: {
     backgroundColor: Theme.cardSoft,
     borderRadius: 14,
@@ -469,6 +721,7 @@ const styles = StyleSheet.create({
     color: Theme.success,
     fontWeight: '700',
     marginTop: 4,
+    textAlign: 'center',
   },
   gridOptions: {
     flexDirection: 'row',
@@ -542,6 +795,17 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
   },
+  syncWeekBtn: {
+    backgroundColor: Theme.primaryLight,
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  syncWeekBtnText: {
+    color: Theme.primaryDark,
+    fontSize: 13,
+    fontWeight: '800',
+  },
   savedInline: {
     fontSize: 12,
     color: Theme.success,
@@ -578,6 +842,10 @@ const styles = StyleSheet.create({
     borderColor: Theme.border,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  dayDotToday: {
+    borderWidth: 2,
+    borderColor: Theme.primary,
   },
   dayDotDone: {
     backgroundColor: Theme.success,

@@ -12,8 +12,9 @@ import {
   View,
 } from 'react-native';
 
-import { useApp, type PermissionSnapshot } from '@/src/context/AppContext';
+import { useApp } from '@/src/context/AppContext';
 import { LANGUAGE_OPTIONS } from '@/src/i18n';
+import type { AlarmSyncMode } from '@/src/services/alarmSync';
 import { Theme } from '@/src/theme';
 
 const WARNING_OPTIONS = [60, 30, 15];
@@ -25,12 +26,14 @@ export default function SettingsScreen() {
     state,
     t,
     currentWeekPlan,
+    upcomingWeekPlan,
     permissions,
     setLanguage,
     updateSettings,
     updateWaterReminder,
     triggerAlarmSync,
     rescheduleAlertsNow,
+    triggerTestNotification,
     refreshPermissions,
     requestSinglePermission,
     resetAllData,
@@ -38,6 +41,7 @@ export default function SettingsScreen() {
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const settings = state.settings;
+  const activeOrUpcomingPlan = currentWeekPlan ?? upcomingWeekPlan;
 
   const flashMsg = (msg: string) => {
     setFeedback(msg);
@@ -57,12 +61,12 @@ export default function SettingsScreen() {
     flashMsg(t.settings.notificationsRescheduled);
   };
 
-  const handleSyncAlarm = async () => {
-    if (!currentWeekPlan) {
+  const handleSyncAlarm = async (mode: AlarmSyncMode = 'both') => {
+    if (!activeOrUpcomingPlan) {
       flashMsg(t.today.needWeeklyPlanTitle);
       return;
     }
-    const res = await triggerAlarmSync();
+    const res = await triggerAlarmSync(mode, activeOrUpcomingPlan);
     if (!res) return;
     if (Platform.OS === 'web') {
       flashMsg(res.message);
@@ -71,7 +75,16 @@ export default function SettingsScreen() {
     Alert.alert(t.today.alarmSyncedTitle, res.message);
   };
 
-  const handlePermTap = async (kind: keyof PermissionSnapshot) => {
+  const handleSendTest = async () => {
+    if (Platform.OS === 'web') {
+      flashMsg(t.common.notAvailableWeb);
+      return;
+    }
+    const ok = await triggerTestNotification();
+    flashMsg(ok ? t.settings.testNotificationSent : t.common.denied);
+  };
+
+  const handlePermTap = async (kind: 'notifications' | 'camera' | 'mediaLibrary' | 'calendar') => {
     if (Platform.OS === 'web') {
       flashMsg(t.common.notAvailableWeb);
       return;
@@ -99,7 +112,11 @@ export default function SettingsScreen() {
     ]);
   };
 
-  const permissionItems: { key: keyof PermissionSnapshot; label: string; granted: boolean }[] = [
+  const permissionItems: {
+    key: 'notifications' | 'camera' | 'mediaLibrary' | 'calendar';
+    label: string;
+    granted: boolean;
+  }[] = [
     { key: 'notifications', label: t.settings.permNotification, granted: permissions.notifications },
     { key: 'camera', label: t.settings.permCamera, granted: permissions.camera },
     { key: 'mediaLibrary', label: t.settings.permMediaLibrary, granted: permissions.mediaLibrary },
@@ -198,8 +215,27 @@ export default function SettingsScreen() {
           />
         </View>
 
-        <Pressable style={styles.secondaryBtn} onPress={handleSyncAlarm}>
+        <Pressable style={styles.secondaryBtn} onPress={() => void handleSyncAlarm('both')}>
           <Text style={styles.secondaryBtnText}>⏰ {t.settings.triggerAlarmNow}</Text>
+        </Pressable>
+
+        <View style={styles.rowGap}>
+          <Pressable
+            style={[styles.segBtn, { paddingVertical: 9 }]}
+            onPress={() => void handleSyncAlarm('start')}
+          >
+            <Text style={styles.segText}>🍽️ {t.settings.triggerStartAlarmBtn}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.segBtn, { paddingVertical: 9 }]}
+            onPress={() => void handleSyncAlarm('end')}
+          >
+            <Text style={styles.segText}>🔒 {t.settings.triggerEndAlarmBtn}</Text>
+          </Pressable>
+        </View>
+
+        <Pressable style={styles.segBtn} onPress={() => void handleSendTest()}>
+          <Text style={styles.segText}>🔔 {t.settings.testNotificationBtn}</Text>
         </Pressable>
       </View>
 
@@ -311,14 +347,19 @@ export default function SettingsScreen() {
           </Pressable>
         ))}
 
-        <View style={styles.permRow}>
+        <Pressable style={styles.permRow} onPress={() => void handleSyncAlarm('both')}>
           <Text style={styles.permLabel}>{t.settings.permAlarm}</Text>
-          <View style={[styles.permBadge, styles.permOk]}>
-            <Text style={[styles.permBadgeText, styles.permOkText]}>
-              {Platform.OS === 'android' ? 'SET_ALARM' : 'Time-Sensitive'}
+          <View style={[styles.permBadge, permissions.alarmGranted ? styles.permOk : styles.permNo]}>
+            <Text
+              style={[
+                styles.permBadgeText,
+                permissions.alarmGranted ? styles.permOkText : styles.permNoText,
+              ]}
+            >
+              {permissions.alarmLabel}
             </Text>
           </View>
-        </View>
+        </Pressable>
       </View>
 
       {/* 关于与清空本地数据 */}

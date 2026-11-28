@@ -60,6 +60,8 @@ jobs:
             cfg.expo.ios = cfg.expo.ios || {};
             cfg.expo.ios.infoPlist = cfg.expo.ios.infoPlist || {};
             cfg.expo.ios.infoPlist.CFBundleDisplayName = displayName;
+            // 免费个人 Apple ID 自签（Sideloadly / AltStore）不支持付费开发者 Entitlement，构建无签名 IPA 时自动移除以免拒签
+            delete cfg.expo.ios.entitlements;
             fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2));
           '
           npx expo prebuild --platform ios --clean
