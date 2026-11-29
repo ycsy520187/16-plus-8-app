@@ -2,7 +2,17 @@ import type { DailyRecord, LiveWindowStatus, TimeFormat, WeeklyPlan } from '@/sr
 
 export const EATING_WINDOW_MINUTES = 8 * 60; // 480 分钟（8小时进食窗口）
 export const FASTING_WINDOW_MINUTES = 16 * 60; // 960 分钟（16小时休息窗口）
-export const CYCLE_DAYS = 7; // 用户自定义一周固定连续 7 天
+export const CYCLE_DAYS = 7; // 默认周期天数
+/** 可选周期天数（目标天数 = 周期天数） */
+export const CYCLE_OPTIONS = [7, 14, 21] as const;
+
+/** 由计划起止日期推算周期天数（兼容旧 7 天计划） */
+export function getPlanCycleDays(plan: { weekStartDate: string; weekEndDate: string }): number {
+  const start = parseDateKey(plan.weekStartDate);
+  const end = parseDateKey(plan.weekEndDate);
+  const diff = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+  return diff > 0 ? diff : CYCLE_DAYS;
+}
 
 export function pad2(n: number): string {
   return String(Math.floor(Math.abs(n))).padStart(2, '0');
@@ -85,14 +95,17 @@ export function getCurrentWeekRange(now: Date = new Date()): {
   };
 }
 
-/** 根据用户自定义的起始日期生成连续 7 天 YYYY-MM-DD 数组 */
-export function getCycleDateKeys(startDateKey: string): string[] {
+/** 根据起始日期生成连续 N 天 YYYY-MM-DD 数组 */
+export function getCycleDateKeys(startDateKey: string, days: number = CYCLE_DAYS): string[] {
   const start = parseDateKey(startDateKey);
-  return Array.from({ length: CYCLE_DAYS }, (_, i) => getDateKey(addDays(start, i)));
+  return Array.from({ length: days }, (_, i) => getDateKey(addDays(start, i)));
 }
 
-/** 根据用户自定义的起始日期计算完整 7 天周期信息（含到期次日 renewalDateKey） */
-export function getCycleRangeFromStart(startDateKey: string): {
+/** 根据起始日期计算完整 N 天周期信息（含到期次日 renewalDateKey） */
+export function getCycleRangeFromStart(
+  startDateKey: string,
+  days: number = CYCLE_DAYS
+): {
   weekId: string;
   startDate: string;
   endDate: string;
@@ -101,21 +114,22 @@ export function getCycleRangeFromStart(startDateKey: string): {
 } {
   const start = parseDateKey(startDateKey);
   const normalizedStart = getDateKey(start);
-  const end = addDays(start, CYCLE_DAYS - 1);
-  const renewal = addDays(start, CYCLE_DAYS);
+  const end = addDays(start, days - 1);
+  const renewal = addDays(start, days);
   return {
     weekId: `cycle_${normalizedStart}`,
     startDate: normalizedStart,
     endDate: getDateKey(end),
-    dateKeys: getCycleDateKeys(normalizedStart),
+    dateKeys: getCycleDateKeys(normalizedStart, days),
     renewalDateKey: getDateKey(renewal),
   };
 }
 
-/** 根据当前周期推算下一自定义 7 天周期的默认起止范围 */
+/** 根据当前周期推算下一周期的默认起止范围 */
 export function getNextCycleRange(
   currentPlan?: WeeklyPlan,
-  now: Date = new Date()
+  now: Date = new Date(),
+  days?: number
 ): {
   weekId: string;
   startDate: string;
@@ -123,10 +137,11 @@ export function getNextCycleRange(
   dateKeys: string[];
   renewalDateKey: string;
 } {
+  const length = days ?? (currentPlan ? getPlanCycleDays(currentPlan) : CYCLE_DAYS);
   const nextStart = currentPlan
     ? getDateKey(addDays(parseDateKey(currentPlan.weekEndDate), 1))
     : getDateKey(addDays(now, CYCLE_DAYS));
-  return getCycleRangeFromStart(nextStart);
+  return getCycleRangeFromStart(nextStart, length);
 }
 
 /** 查找当前日期正处于进行中的已锁定 7 天周期 */
@@ -178,13 +193,14 @@ export function getCycleRemainingDays(plan: WeeklyPlan, now: Date = new Date()):
   return Math.max(0, diffDays);
 }
 
-/** 计算给定日期属于计划的第几天（1~7），若未开始返回 0，已结束返回 8 */
+/** 计算给定日期属于计划的第几天（1~N），若未开始返回 0，已结束返回 N+1 */
 export function getCycleDayNumber(plan: WeeklyPlan, now: Date = new Date()): number {
+  const total = getPlanCycleDays(plan);
   const today = parseDateKey(getDateKey(now));
   const start = parseDateKey(plan.weekStartDate);
   const diff = Math.floor((today.getTime() - start.getTime()) / 86400000) + 1;
   if (diff < 1) return 0;
-  if (diff > CYCLE_DAYS) return CYCLE_DAYS + 1;
+  if (diff > total) return total + 1;
   return diff;
 }
 

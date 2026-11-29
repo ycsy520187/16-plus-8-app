@@ -7,6 +7,7 @@ import {
   buildWindowBounds,
   formatMinutes,
   getCycleDateKeys,
+  getPlanCycleDays,
   parseDateKey,
 } from '@/src/utils/time';
 
@@ -59,7 +60,7 @@ async function ensureAndroidChannels(): Promise<void> {
   if (Platform.OS !== 'android') return;
 
   await Notifications.setNotificationChannelAsync(EATING_CHANNEL_ID, {
-    name: '16+8 每日开始与结束闹钟提醒',
+    name: '开吃/结束',
     importance: Notifications.AndroidImportance.MAX,
     vibrationPattern: [0, 400, 200, 400, 200, 400],
     lightColor: '#000000',
@@ -68,7 +69,7 @@ async function ensureAndroidChannels(): Promise<void> {
   });
 
   await Notifications.setNotificationChannelAsync(WATER_CHANNEL_ID, {
-    name: '主人定时喝水提醒',
+    name: '喝水',
     importance: Notifications.AndroidImportance.HIGH,
     vibrationPattern: [0, 200, 150, 200],
     lightColor: '#0284C7',
@@ -77,7 +78,7 @@ async function ensureAndroidChannels(): Promise<void> {
   });
 
   await Notifications.setNotificationChannelAsync(RENEWAL_CHANNEL_ID, {
-    name: '7天周期到期重新开启提醒',
+    name: '周期结束',
     importance: Notifications.AndroidImportance.MAX,
     vibrationPattern: [0, 350, 200, 350],
     lightColor: '#000000',
@@ -113,11 +114,17 @@ export async function rescheduleAllNotifications(
   if (settings.eatingNotificationsEnabled && activeOrUpcomingPlan) {
     const startStr = formatMinutes(activeOrUpcomingPlan.startMinutes, settings.timeFormat);
     const endStr = formatMinutes(activeOrUpcomingPlan.endMinutes, settings.timeFormat);
-    const cycleDateKeys = getCycleDateKeys(activeOrUpcomingPlan.weekStartDate);
+    const cycleDateKeys = getCycleDateKeys(
+      activeOrUpcomingPlan.weekStartDate,
+      getPlanCycleDays(activeOrUpcomingPlan)
+    );
+    // iOS 本地通知队列上限 64 条：只排未来 14 天，App 回到前台时会自动滚动续排
+    const horizonMs = now.getTime() + 14 * 86400000;
     let warningDaysScheduled = 0;
 
     for (const dateKey of cycleDateKeys) {
       const { start, end } = buildWindowBounds(dateKey, activeOrUpcomingPlan.startMinutes);
+      if (start.getTime() > horizonMs) break;
 
       // 1. 每日开始（开吃）系统提醒
       if (start.getTime() > now.getTime() + 10_000 && scheduledCount < 42) {
@@ -129,7 +136,7 @@ export async function rescheduleAllNotifications(
               end: endStr,
             }),
             sound: 'default',
-            interruptionLevel: 'timeSensitive',
+            interruptionLevel: 'active',
             priority: Notifications.AndroidNotificationPriority.MAX,
           },
           trigger: {
@@ -156,7 +163,7 @@ export async function rescheduleAllNotifications(
                   end: endStr,
                 }),
                 sound: 'default',
-                interruptionLevel: 'timeSensitive',
+                interruptionLevel: 'active',
                 priority: Notifications.AndroidNotificationPriority.HIGH,
               },
               trigger: {
@@ -184,7 +191,7 @@ export async function rescheduleAllNotifications(
               end: endStr,
             }),
             sound: 'default',
-            interruptionLevel: 'timeSensitive',
+            interruptionLevel: 'active',
             priority: Notifications.AndroidNotificationPriority.MAX,
           },
           trigger: {
@@ -216,7 +223,7 @@ export async function rescheduleAllNotifications(
           title: t.notifications.cycleRenewalTitle,
           body: renewalBody,
           sound: 'default',
-          interruptionLevel: 'timeSensitive',
+          interruptionLevel: 'active',
           priority: Notifications.AndroidNotificationPriority.MAX,
         },
         trigger: {
@@ -246,7 +253,7 @@ export async function rescheduleAllNotifications(
           title: t.notifications.cycleRenewalTitle,
           body: renewalBody,
           sound: 'default',
-          interruptionLevel: 'timeSensitive',
+          interruptionLevel: 'active',
           priority: Notifications.AndroidNotificationPriority.MAX,
         },
         trigger: {
@@ -319,7 +326,7 @@ export async function sendTestNotification(settings: AppSettings): Promise<boole
       title: t.notifications.testNotifTitle,
       body: t.notifications.testNotifBody,
       sound: 'default',
-      interruptionLevel: 'timeSensitive',
+      interruptionLevel: 'active',
       priority: Notifications.AndroidNotificationPriority.MAX,
     },
     trigger: {

@@ -36,6 +36,7 @@ import {
   promoteNextWeekDraftIfDue,
   savePersistedState,
 } from '@/src/services/storage';
+import { subscribeWidgetInteractions, syncHomeWidget } from '@/src/services/widgetSync';
 import type {
   AppSettings,
   DailyRecord,
@@ -89,10 +90,13 @@ interface AppContextValue {
   startTodayEating: () => void;
   completeTodayEating: () => Promise<void>;
   addWaterCup: (delta?: number) => void;
+  addPoopCount: (delta?: number) => void;
   addMealPhoto: (sourceUri: string, note: string) => Promise<{ savedToAlbum: boolean; meal: MealPhoto }>;
   deleteMealPhoto: (dateKey: string, mealId: string) => Promise<void>;
   markMealPhotoMissing: (dateKey: string, mealId: string) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
+  lockInitialWeight: (weight: string) => boolean;
+  recordTodayWeight: (weight: string) => boolean;
   updateWaterReminder: (patch: Partial<AppSettings['waterReminder']>) => void;
   setLanguage: (lang: SupportedLanguage) => void;
   triggerAlarmSync: (mode?: AlarmSyncMode, planOverride?: WeeklyPlan) => Promise<AlarmSyncResult | null>;
@@ -291,8 +295,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   /**
-   * 锁定用户自定义的 7 天进食周期计划。
-   * 一旦锁定，本 7 天周期内严禁再修改；锁定后自动安排整周开始/结束/喝水/到期提醒，并在开启时同步整周到系统日历。
+   * 锁定用户自定义的 7 / 14 / 21 天进食周期计划（目标天数 = 周期天数）。
+   * 一旦锁定，本周期内严禁再修改；锁定后自动安排常规提醒，并在开启时同步到系统日历。
    */
   const lockCurrentWeekPlan = useCallback(
     async (
@@ -300,9 +304,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       targetDays: number,
       startDateKey?: string
     ): Promise<WeeklyPlan | null> => {
-      const range = getCycleRangeFromStart(startDateKey ?? todayKey);
+      const cycleDays = [7, 14, 21].includes(targetDays) ? targetDays : 7;
+      const range = getCycleRangeFromStart(startDateKey ?? todayKey, cycleDays);
 
-      // 业务规则守卫：若所选 7 天与已有锁定周期重叠，拒绝覆盖修改
+      // 业务规则守卫：若所选周期与已有锁定周期重叠，拒绝覆盖修改
       const hasOverlap = Object.values(state.weeklyPlans).some(
         (p) => !(range.endDate < p.weekStartDate || range.startDate > p.weekEndDate)
       );
@@ -317,7 +322,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         startMinutes,
         endMinutes: calcEndMinutes(startMinutes),
         lockedAt: new Date().toISOString(),
-        targetDays: Math.min(7, Math.max(1, targetDays)),
+        targetDays: cycleDays,
       };
 
       setState((prev) => ({
@@ -364,19 +369,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  /** 预约下一 7 天周期的新进食时间（默认在当前周期到期次日自动生效并锁定） */
+  /** 预约下个周期（支持 7 / 14 / 21 天，当前周期到期次日自动生效并锁定） */
   const saveNextWeekDraft = useCallback(
     (startMinutes: number, targetDays: number, startDateKey?: string) => {
+      const cycleDays = [7, 14, 21].includes(targetDays) ? targetDays : 7;
       const nextRange = startDateKey
-        ? getCycleRangeFromStart(startDateKey)
-        : getNextCycleRange(scheduleTargetPlan, new Date());
+        ? getCycleRangeFromStart(startDateKey, cycleDays)
+        : getNextCycleRange(scheduleTargetPlan, new Date(), cycleDays);
       const draft: NextWeekDraft = {
         targetWeekId: nextRange.weekId,
         startDate: nextRange.startDate,
         endDate: nextRange.endDate,
         startMinutes,
         endMinutes: calcEndMinutes(startMinutes),
-        targetDays: Math.min(7, Math.max(1, targetDays)),
+        targetDays: cycleDays,
         savedAt: new Date().toISOString(),
       };
       setState((prev) => ({
@@ -482,6 +488,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             [todayKey]: {
               ...base,
               waterCups: Math.max(0, base.waterCups + delta),
+            },
+          },
+        };
+      });
+    },
+    [todayKey, currentWeekId, currentWeekPlan]
+  );
+
+  /** 今日噗噗打卡（每日默认 1 次，支持 +1 / -1 调整） */
+  const addPoopCount = useCallback(
+    (delta: number = 1) => {
+      setState((prev) => {
+        const existing = prev.dailyRecords[todayKey];
+        const fallbackPlan = currentWeekPlan ?? {
+          startMinutes: 10 * 60,
+          endMinutes: 18 * 60,
+        };
+        const base: DailyRecord = existing ?? {
+          date: todayKey,
+          weekId: currentWeekId,
+          plannedStartMinutes: fallbackPlan.startMinutes,
+          plannedEndMinutes: fallbackPlan.endMinutes,
+          completed: false,
+          meals: [],
+          waterCups: 0,
+          poopCount: 0,
+        };
+        return {
+          ...prev,
+          dailyRecords: {
+            ...prev.dailyRecords,
+            [todayKey]: {
+              ...base,
+              poopCount: Math.max(0, (base.poopCount ?? 0) + delta),
             },
           },
         };
@@ -628,15 +668,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const stateRef = useRef(state);
-  stateRef.current = state;
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
-  // 启动完成及从后台切回前台时，自动核对手机本地相册照片是否仍存在
+  // 状态关键字段变更时，推送最新快照到 iOS / Android 桌面组件
+  const waterCupsToday = todayRecord?.waterCups ?? 0;
+  const completedToday = !!todayRecord?.completed;
+  useEffect(() => {
+    if (!ready || Platform.OS === 'web') return;
+    syncHomeWidget(currentWeekPlan, todayRecord, liveStatus, state.settings, new Date());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    ready,
+    todayKey,
+    currentWeekPlan,
+    waterCupsToday,
+    completedToday,
+    liveStatus.phase,
+    state.settings.language,
+    state.settings.timeFormat,
+    state.settings.waterReminder.dailyGoalCups,
+  ]);
+
+  // 监听桌面组件「喝水 +1」点击事件，同步回 App 本地状态
+  useEffect(() => {
+    if (!ready || Platform.OS === 'web') return;
+    return subscribeWidgetInteractions(() => {
+      addWaterCup(1);
+    });
+  }, [ready, addWaterCup]);
+
+  // 启动完成及从后台切回前台时，自动核对手机本地相册照片是否仍存在，并刷新桌面组件与续排通知
   useEffect(() => {
     if (!ready || Platform.OS === 'web') return;
     void verifyStoredMealPhotos(stateRef.current);
     const sub = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') {
         void verifyStoredMealPhotos(stateRef.current);
+        const snap = stateRef.current;
+        const currentNow = new Date();
+        const activePlan = findActiveWeeklyPlan(snap.weeklyPlans, currentNow);
+        const upcoming = findUpcomingWeeklyPlan(snap.weeklyPlans, currentNow);
+        const tk = getDateKey(currentNow);
+        const rec = snap.dailyRecords[tk];
+        const status = computeLiveWindowStatus(activePlan, rec, currentNow);
+        syncHomeWidget(activePlan, rec, status, snap.settings, currentNow);
+        void rescheduleAllNotifications(snap.settings, activePlan ?? upcoming);
       }
     });
     return () => {
@@ -664,6 +742,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
     }));
   }, []);
+
+  /** 锁定初始体重（仅允许设置一次，保存后不可再更改） */
+  const lockInitialWeight = useCallback((weight: string): boolean => {
+    const cleaned = weight.trim();
+    if (!cleaned || Number.isNaN(Number(cleaned)) || Number(cleaned) <= 0) return false;
+    if (stateRef.current.settings.initialWeightLocked) return false;
+    setState((prev) => {
+      if (prev.settings.initialWeightLocked) return prev;
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          initialWeight: cleaned,
+          initialWeightLocked: true,
+        },
+      };
+    });
+    return true;
+  }, []);
+
+  /** 记录今日体重（每天仅可录入一次，次日自动重新开放） */
+  const recordTodayWeight = useCallback(
+    (weight: string): boolean => {
+      const cleaned = weight.trim();
+      if (!cleaned || Number.isNaN(Number(cleaned)) || Number(cleaned) <= 0) return false;
+      if (stateRef.current.dailyRecords[todayKey]?.todayWeight) return false;
+      setState((prev) => {
+        const existing = prev.dailyRecords[todayKey];
+        if (existing?.todayWeight) return prev;
+        const fallbackPlan = currentWeekPlan ?? {
+          startMinutes: 10 * 60,
+          endMinutes: 18 * 60,
+        };
+        const base: DailyRecord = existing ?? {
+          date: todayKey,
+          weekId: currentWeekId,
+          plannedStartMinutes: fallbackPlan.startMinutes,
+          plannedEndMinutes: fallbackPlan.endMinutes,
+          completed: false,
+          meals: [],
+          waterCups: 0,
+          poopCount: 0,
+        };
+        return {
+          ...prev,
+          dailyRecords: {
+            ...prev.dailyRecords,
+            [todayKey]: {
+              ...base,
+              todayWeight: cleaned,
+              todayWeightRecordedAt: new Date().toISOString(),
+            },
+          },
+        };
+      });
+      return true;
+    },
+    [todayKey, currentWeekId, currentWeekPlan]
+  );
 
   const updateWaterReminder = useCallback((patch: Partial<AppSettings['waterReminder']>) => {
     setState((prev) => ({
@@ -854,10 +991,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     startTodayEating,
     completeTodayEating,
     addWaterCup,
+    addPoopCount,
     addMealPhoto,
     deleteMealPhoto,
     markMealPhotoMissing,
     updateSettings,
+    lockInitialWeight,
+    recordTodayWeight,
     updateWaterReminder,
     setLanguage,
     triggerAlarmSync,

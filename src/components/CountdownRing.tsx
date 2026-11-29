@@ -134,7 +134,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   timerText: {
-    fontWeight: '800',
+    fontWeight: '600',
     color: Theme.text,
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.8,

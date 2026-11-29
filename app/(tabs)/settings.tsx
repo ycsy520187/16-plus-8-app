@@ -14,12 +14,12 @@ import {
 
 import { useApp } from '@/src/context/AppContext';
 import { LANGUAGE_OPTIONS } from '@/src/i18n';
-import type { AlarmSyncMode } from '@/src/services/alarmSync';
 import { Theme } from '@/src/theme';
 
 const WARNING_OPTIONS = [60, 30, 15];
 const WATER_INTERVAL_OPTIONS = [60, 90, 120];
 const WATER_GOAL_OPTIONS = [6, 8, 10, 12];
+const ALBUM_NAME_PRESETS = ['16+8', '必瘦5斤', '必须瘦10斤', '必瘦15斤'];
 
 export default function SettingsScreen() {
   const {
@@ -32,7 +32,6 @@ export default function SettingsScreen() {
     updateSettings,
     updateWaterReminder,
     triggerAlarmSync,
-    rescheduleAlertsNow,
     triggerTestNotification,
     refreshPermissions,
     requestSinglePermission,
@@ -40,12 +39,16 @@ export default function SettingsScreen() {
   } = useApp();
 
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const [albumCustomMode, setAlbumCustomMode] = useState(
+    () => !ALBUM_NAME_PRESETS.includes(state.settings.albumName)
+  );
   const settings = state.settings;
   const activeOrUpcomingPlan = currentWeekPlan ?? upcomingWeekPlan;
 
   const flashMsg = (msg: string) => {
     setFeedback(msg);
-    setTimeout(() => setFeedback(null), 3200);
+    setTimeout(() => setFeedback(null), 2800);
   };
 
   const toggleWarningMinute = (m: number) => {
@@ -56,17 +59,12 @@ export default function SettingsScreen() {
     updateSettings({ warningLeadMinutes: next });
   };
 
-  const handleReschedule = async () => {
-    await rescheduleAlertsNow();
-    flashMsg(t.settings.notificationsRescheduled);
-  };
-
-  const handleSyncAlarm = async (mode: AlarmSyncMode = 'both') => {
+  const handleSyncAlarm = async () => {
     if (!activeOrUpcomingPlan) {
       flashMsg(t.today.needWeeklyPlanTitle);
       return;
     }
-    const res = await triggerAlarmSync(mode, activeOrUpcomingPlan);
+    const res = await triggerAlarmSync('both', activeOrUpcomingPlan);
     if (!res) return;
     if (Platform.OS === 'web') {
       flashMsg(res.message);
@@ -150,26 +148,6 @@ export default function SettingsScreen() {
             );
           })}
         </View>
-
-        <Text style={[styles.subTitle, { marginTop: 6 }]}>{t.settings.timeFormatSection}</Text>
-        <View style={styles.rowGap}>
-          <Pressable
-            style={[styles.segBtn, settings.timeFormat === '24h' && styles.segBtnActive]}
-            onPress={() => updateSettings({ timeFormat: '24h' })}
-          >
-            <Text style={[styles.segText, settings.timeFormat === '24h' && styles.segTextActive]}>
-              {t.settings.format24h}
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[styles.segBtn, settings.timeFormat === '12h' && styles.segBtnActive]}
-            onPress={() => updateSettings({ timeFormat: '12h' })}
-          >
-            <Text style={[styles.segText, settings.timeFormat === '12h' && styles.segTextActive]}>
-              {t.settings.format12h}
-            </Text>
-          </Pressable>
-        </View>
       </View>
 
       {/* 进食倒计时通知与闹钟同步 */}
@@ -204,10 +182,7 @@ export default function SettingsScreen() {
         </View>
 
         <View style={styles.switchRow}>
-          <View style={{ flex: 1, paddingRight: 10 }}>
-            <Text style={styles.rowLabel}>{t.settings.syncSystemAlarm}</Text>
-            <Text style={styles.rowDesc}>{t.settings.syncAlarmDesc}</Text>
-          </View>
+          <Text style={styles.rowLabel}>{t.settings.syncSystemAlarm}</Text>
           <Switch
             value={settings.alarmSyncEnabled}
             onValueChange={(v) => updateSettings({ alarmSyncEnabled: v })}
@@ -215,35 +190,20 @@ export default function SettingsScreen() {
           />
         </View>
 
-        <Pressable style={styles.secondaryBtn} onPress={() => void handleSyncAlarm('both')}>
-          <Text style={styles.secondaryBtnText}>⏰ {t.settings.triggerAlarmNow}</Text>
-        </Pressable>
-
         <View style={styles.rowGap}>
-          <Pressable
-            style={[styles.segBtn, { paddingVertical: 9 }]}
-            onPress={() => void handleSyncAlarm('start')}
-          >
-            <Text style={styles.segText}>🍽️ {t.settings.triggerStartAlarmBtn}</Text>
+          <Pressable style={[styles.secondaryBtn, { flex: 1 }]} onPress={() => void handleSyncAlarm()}>
+            <Text style={styles.secondaryBtnText}>⏰ {t.today.syncAlarmBtn}</Text>
           </Pressable>
-          <Pressable
-            style={[styles.segBtn, { paddingVertical: 9 }]}
-            onPress={() => void handleSyncAlarm('end')}
-          >
-            <Text style={styles.segText}>🔒 {t.settings.triggerEndAlarmBtn}</Text>
+          <Pressable style={styles.segBtn} onPress={() => void handleSendTest()}>
+            <Text style={styles.segText}>🔔 {t.settings.testNotificationBtn}</Text>
           </Pressable>
         </View>
-
-        <Pressable style={styles.segBtn} onPress={() => void handleSendTest()}>
-          <Text style={styles.segText}>🔔 {t.settings.testNotificationBtn}</Text>
-        </Pressable>
       </View>
 
-      {/* 喝水提醒设置（App 本地通知） */}
+      {/* 喝水提醒 */}
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>💧 {t.settings.waterSection}</Text>
         <View style={styles.switchRow}>
-          <Text style={styles.rowLabel}>{t.settings.enableWaterNotif}</Text>
+          <Text style={styles.sectionTitle}>💧 {t.settings.waterSection}</Text>
           <Switch
             value={settings.waterReminder.enabled}
             onValueChange={(v) => updateWaterReminder({ enabled: v })}
@@ -288,21 +248,70 @@ export default function SettingsScreen() {
             );
           })}
         </View>
-
-        <Pressable style={styles.primaryBtn} onPress={handleReschedule}>
-          <Text style={styles.primaryBtnText}>🔔 {t.settings.applyNotificationsNow}</Text>
-        </Pressable>
       </View>
 
       {/* 专属相册与系统日历同步 */}
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>📁 {t.settings.albumNameLabel}</Text>
-        <TextInput
-          value={settings.albumName}
-          onChangeText={(text) => updateSettings({ albumName: text })}
-          style={styles.input}
-          maxLength={32}
-        />
+        <Pressable
+          style={styles.dropdownTrigger}
+          onPress={() => setAlbumMenuOpen((prev) => !prev)}
+        >
+          <Text style={styles.dropdownValue}>{settings.albumName || '16+8'}</Text>
+          <Text style={styles.dropdownArrow}>{albumMenuOpen ? '▴' : '▾'}</Text>
+        </Pressable>
+
+        {albumMenuOpen ? (
+          <View style={styles.dropdownMenu}>
+            {ALBUM_NAME_PRESETS.map((preset) => {
+              const active = !albumCustomMode && settings.albumName === preset;
+              return (
+                <Pressable
+                  key={preset}
+                  style={[styles.dropdownItem, active && styles.dropdownItemActive]}
+                  onPress={() => {
+                    setAlbumCustomMode(false);
+                    updateSettings({ albumName: preset });
+                    setAlbumMenuOpen(false);
+                  }}
+                >
+                  <Text style={[styles.dropdownItemText, active && styles.dropdownItemTextActive]}>
+                    {preset}
+                  </Text>
+                  {active ? <Text style={styles.dropdownCheck}>✓</Text> : null}
+                </Pressable>
+              );
+            })}
+            <Pressable
+              style={[styles.dropdownItem, albumCustomMode && styles.dropdownItemActive]}
+              onPress={() => {
+                setAlbumCustomMode(true);
+                setAlbumMenuOpen(false);
+              }}
+            >
+              <Text
+                style={[
+                  styles.dropdownItemText,
+                  albumCustomMode && styles.dropdownItemTextActive,
+                ]}
+              >
+                ✏️ {t.settings.albumCustomOption}
+              </Text>
+              {albumCustomMode ? <Text style={styles.dropdownCheck}>✓</Text> : null}
+            </Pressable>
+          </View>
+        ) : null}
+
+        {albumCustomMode ? (
+          <TextInput
+            value={settings.albumName}
+            onChangeText={(text) => updateSettings({ albumName: text })}
+            placeholder="16+8"
+            placeholderTextColor={Theme.textMuted}
+            style={styles.input}
+            maxLength={32}
+          />
+        ) : null}
 
         <View style={styles.switchRow}>
           <Text style={styles.rowLabel}>{t.settings.saveToAlbumToggle}</Text>
@@ -347,19 +356,21 @@ export default function SettingsScreen() {
           </Pressable>
         ))}
 
-        <Pressable style={styles.permRow} onPress={() => void handleSyncAlarm('both')}>
-          <Text style={styles.permLabel}>{t.settings.permAlarm}</Text>
-          <View style={[styles.permBadge, permissions.alarmGranted ? styles.permOk : styles.permNo]}>
-            <Text
-              style={[
-                styles.permBadgeText,
-                permissions.alarmGranted ? styles.permOkText : styles.permNoText,
-              ]}
-            >
-              {permissions.alarmLabel}
-            </Text>
-          </View>
-        </Pressable>
+        {Platform.OS === 'android' ? (
+          <Pressable style={styles.permRow} onPress={() => void handleSyncAlarm()}>
+            <Text style={styles.permLabel}>{t.settings.permAlarm}</Text>
+            <View style={[styles.permBadge, permissions.alarmGranted ? styles.permOk : styles.permNo]}>
+              <Text
+                style={[
+                  styles.permBadgeText,
+                  permissions.alarmGranted ? styles.permOkText : styles.permNoText,
+                ]}
+              >
+                {permissions.alarmLabel}
+              </Text>
+            </View>
+          </Pressable>
+        ) : null}
       </View>
 
       {/* 关于与清空本地数据 */}
@@ -408,7 +419,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '600',
     color: Theme.text,
   },
   subTitle: {
@@ -520,7 +531,7 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   secondaryBtn: {
     backgroundColor: Theme.primaryLight,
@@ -531,7 +542,7 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     color: Theme.primaryDark,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   input: {
     borderWidth: 1,
@@ -542,6 +553,59 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: Theme.text,
     backgroundColor: Theme.bg,
+  },
+  dropdownTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: Theme.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    backgroundColor: Theme.bg,
+  },
+  dropdownValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Theme.text,
+  },
+  dropdownArrow: {
+    fontSize: 14,
+    color: Theme.textSecondary,
+    fontWeight: '700',
+  },
+  dropdownMenu: {
+    borderWidth: 1,
+    borderColor: Theme.border,
+    borderRadius: 12,
+    backgroundColor: Theme.card,
+    overflow: 'hidden',
+  },
+  dropdownItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Theme.border,
+  },
+  dropdownItemActive: {
+    backgroundColor: Theme.bg,
+  },
+  dropdownItemText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Theme.text,
+  },
+  dropdownItemTextActive: {
+    fontWeight: '600',
+  },
+  dropdownCheck: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Theme.primary,
   },
   permHeader: {
     flexDirection: 'row',
@@ -582,7 +646,7 @@ const styles = StyleSheet.create({
   },
   permBadgeText: {
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   permOkText: {
     color: Theme.success,
@@ -604,6 +668,6 @@ const styles = StyleSheet.create({
   dangerBtnText: {
     color: Theme.danger,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
   },
 });

@@ -158,6 +158,16 @@ export async function saveMealPhotoWithDedicatedAlbum(
 }
 
 /**
+ * 将生成的整页日历截图保存到手机专属相册（用于今日体重保存时联动归档或日历页手动保存）
+ */
+export async function saveSnapshotToDedicatedAlbum(
+  snapshotUri: string,
+  albumName: string
+): Promise<SavePhotoResult> {
+  return saveMealPhotoWithDedicatedAlbum(snapshotUri, albumName, true);
+}
+
+/**
  * 删除本机存储的餐食原图文件（纯本机操作，若为相册资产则尝试从相册删除或仅清本机沙盒）
  */
 export async function removeLocalMealPhotoFile(meal: MealPhoto): Promise<void> {

@@ -20,6 +20,8 @@ export function createDefaultSettings(): AppSettings {
     albumName: '16+8',
     saveToDedicatedAlbum: true,
     alarmSyncEnabled: true,
+    initialWeight: '',
+    initialWeightLocked: false,
     waterReminder: {
       enabled: true,
       intervalMinutes: 120,
@@ -52,10 +54,10 @@ export function promoteNextWeekDraftIfDue(
   const todayKey = getDateKey(now);
   const activePlan = findActiveWeeklyPlan(state.weeklyPlans, now);
 
-  // 新版自定义起始日草稿
+  // 新版自定义起始日草稿（支持 7 / 14 / 21 天）
   if (draft.startDate) {
-    const range = getCycleRangeFromStart(draft.startDate);
-    // 已完全过期（连第 7 天都过了），自动清理草稿，等待主人重新开启
+    const range = getCycleRangeFromStart(draft.startDate, draft.targetDays);
+    // 已完全过期，自动清理草稿
     if (todayKey > range.endDate) {
       return {
         ...state,
@@ -126,6 +128,7 @@ export async function loadPersistedState(): Promise<PersistedAppState> {
       settings: {
         ...defaults.settings,
         ...(parsed.settings ?? {}),
+        timeFormat: '24h',
         waterReminder: {
           ...defaults.settings.waterReminder,
           ...(parsed.settings?.waterReminder ?? {}),

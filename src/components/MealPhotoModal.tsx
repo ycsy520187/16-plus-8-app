@@ -137,7 +137,7 @@ const styles = StyleSheet.create({
   timestampText: {
     color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.4,
   },

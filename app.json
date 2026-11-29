@@ -10,16 +10,12 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sixteenpluseight.app",
-      "entitlements": {
-        "com.apple.developer.usernotifications.time-sensitive": true
-      },
       "infoPlist": {
-        "NSCameraUsageDescription": "用于拍摄并记录每日 8 小时进食窗口内的餐食照片。 / Used to capture meal photos during your daily 8-hour eating window.",
-        "NSPhotoLibraryUsageDescription": "用于选择或查看您的餐食打卡照片，并将其整理到专属相册中。 / Used to access and organize your meal check-in photos into a dedicated album.",
-        "NSPhotoLibraryAddUsageDescription": "用于自动创建专属相册并将每日餐食打卡照片保存到相册。 / Used to create a dedicated album and save your meal check-in photos.",
-        "NSCalendarsUsageDescription": "用于将您自定义的一周 16+8 进食时间段、打卡记录与到期提醒同步到系统日历。 / Used to sync your custom 7-day 16:8 schedule, check-ins, and renewal reminder to the system calendar.",
-        "NSCalendarsWriteOnlyAccessUsageDescription": "用于将您自定义的一周 8 小时进食窗口与打卡记录写入系统日历。 / Used to write your custom 7-day 8-hour eating window into the system calendar.",
-        "NSAlarmKitUsageDescription": "用于为您设置每日 16+8 进食开始与结束的系统级闹钟，以及 7 天周期到期重新开启提醒。 / Used to schedule native system alarms for your daily 16:8 eating start/end and weekly cycle renewal."
+        "NSCameraUsageDescription": "用于拍摄餐食照片。 / Used to capture meal photos.",
+        "NSPhotoLibraryUsageDescription": "用于选择和查看餐食照片。 / Used to select and view meal photos.",
+        "NSPhotoLibraryAddUsageDescription": "用于保存餐食照片到相册。 / Used to save meal photos to album.",
+        "NSCalendarsUsageDescription": "用于同步 16+8 进食窗口到系统日历。 / Used to sync 16:8 schedule to Calendar.",
+        "NSCalendarsWriteOnlyAccessUsageDescription": "用于写入 16+8 进食窗口到系统日历。 / Used to write 16:8 schedule to Calendar."
       }
     },
     "android": {
@@ -88,6 +84,32 @@
         "expo-calendar",
         {
           "calendarPermission": "用于同步 16+8 每日进食打卡与周考核记录到系统日历。"
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "enableAndroid": true,
+          "widgets": [
+            {
+              "name": "FastingWidget",
+              "displayName": "16+8",
+              "description": "喝水、剩余天数、剩余进食时间",
+              "ios": {
+                "supportedFamilies": ["systemSmall", "systemMedium"],
+                "contentMarginsDisabled": true,
+                "initialLayout": "./src/widgets/FastingWidget.ios.tsx"
+              },
+              "android": {
+                "minWidth": 250,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both",
+                "initialLayout": "./src/widgets/FastingWidget.android.tsx"
+              }
+            }
+          ]
         }
       ]
     ],

@@ -1,16 +1,36 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import {
+  CertificateMiniIcon,
+  getDayBadgeState,
+  LittleRedFlowerIcon,
+  RedScarfIcon,
+  TodayCertificateBanner,
+} from '@/src/components/CalendarBadges';
 import { Theme } from '@/src/theme';
 import type { DailyRecord } from '@/src/types';
+import { getChinaHoliday } from '@/src/utils/holidays';
 import { buildMonthGrid } from '@/src/utils/time';
+
+export interface MonthCalendarCertProps {
+  title: string;
+  subtitle: string;
+  countLabel: string;
+  resetHint: string;
+  collectedCount: number;
+  onPressTodayCert?: () => void;
+}
 
 interface MonthCalendarProps {
   year: number;
   monthIndex0: number;
   selectedDate: string;
   todayKey: string;
+  waterGoal: number;
   weekdaysShort: string[];
   dailyRecords: Record<string, DailyRecord>;
+  certProps?: MonthCalendarCertProps;
   onSelectDate: (dateKey: string) => void;
   onPrevMonth: () => void;
   onNextMonth: () => void;
@@ -21,16 +41,32 @@ export function MonthCalendar({
   monthIndex0,
   selectedDate,
   todayKey,
+  waterGoal,
   weekdaysShort,
   dailyRecords,
+  certProps,
   onSelectDate,
   onPrevMonth,
   onNextMonth,
 }: MonthCalendarProps) {
   const cells = buildMonthGrid(year, monthIndex0);
+  const todayBadge = getDayBadgeState(todayKey, todayKey, dailyRecords[todayKey], waterGoal);
 
   return (
     <View style={styles.card}>
+      {/* 今日全部达标时，在上方大日历中显现今日专属奖状（过晚上 12 点 todayKey 切换后自动清空） */}
+      {todayBadge.isAllMet && certProps ? (
+        <TodayCertificateBanner
+          title={certProps.title}
+          subtitle={certProps.subtitle}
+          dateKey={todayKey}
+          collectedCount={certProps.collectedCount}
+          countLabel={certProps.countLabel}
+          resetHint={certProps.resetHint}
+          onPress={certProps.onPressTodayCert}
+        />
+      ) : null}
+
       <View style={styles.header}>
         <Pressable onPress={onPrevMonth} style={styles.navBtn}>
           <Text style={styles.navText}>‹</Text>
@@ -58,10 +94,11 @@ export function MonthCalendar({
           }
           const rec = dailyRecords[dateKey];
           const isCompleted = !!rec?.completed;
-          const hasActivity = !!rec && (rec.meals.length > 0 || rec.waterCups > 0 || !!rec.actualStartAt);
+          const badge = getDayBadgeState(dateKey, todayKey, rec, waterGoal);
           const isSelected = dateKey === selectedDate;
           const isToday = dateKey === todayKey;
           const dayNum = Number(dateKey.split('-')[2]);
+          const holiday = getChinaHoliday(dateKey);
 
           return (
             <Pressable
@@ -73,27 +110,51 @@ export function MonthCalendar({
                 style={[
                   styles.dayBubble,
                   isCompleted && styles.completedBubble,
-                  !isCompleted && hasActivity && styles.activityBubble,
+                  holiday && !isSelected && !isCompleted && styles.holidayBubble,
                   isToday && styles.todayRing,
                   isSelected && styles.selectedBubble,
                 ]}
               >
+                {/* 当日达标（未过12点）给红领巾；过12点自动消除并升级为奖状在上方日历显现 */}
+                {badge.hasRedScarf ? (
+                  <View style={styles.topLeftBadge}>
+                    <RedScarfIcon size={12} />
+                  </View>
+                ) : badge.hasCertificate ? (
+                  <View style={styles.topLeftBadge}>
+                    <CertificateMiniIcon size={12} />
+                  </View>
+                ) : null}
+
+                {holiday ? (
+                  <Text style={[styles.holidayBadge, isSelected && styles.holidayBadgeSelected]}>
+                    休
+                  </Text>
+                ) : null}
+
                 <Text
                   style={[
                     styles.dayText,
+                    holiday && !isSelected && styles.holidayDayText,
                     isCompleted && styles.completedDayText,
                     isSelected && styles.selectedDayText,
                   ]}
                 >
                   {dayNum}
                 </Text>
-                {rec && rec.meals.length > 0 ? (
-                  <View
-                    style={[
-                      styles.photoDot,
-                      isSelected && { backgroundColor: '#FFFFFF' },
-                    ]}
-                  />
+
+                {/* 全部达标：当日标一朵小红花 */}
+                {badge.hasFlower ? (
+                  <View style={styles.bottomFlowerBadge}>
+                    <LittleRedFlowerIcon size={11} />
+                  </View>
+                ) : holiday ? (
+                  <Text
+                    style={[styles.holidayShort, isSelected && styles.holidayShortSelected]}
+                    numberOfLines={1}
+                  >
+                    {holiday.shortName}
+                  </Text>
                 ) : null}
               </View>
             </Pressable>
@@ -134,7 +195,7 @@ const styles = StyleSheet.create({
   },
   monthTitle: {
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: '600',
     color: Theme.text,
   },
   weekHeader: {
@@ -163,18 +224,19 @@ const styles = StyleSheet.create({
     padding: 2,
   },
   dayBubble: {
-    width: '86%',
-    maxWidth: 40,
+    width: '90%',
+    maxWidth: 44,
     aspectRatio: 1,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
   completedBubble: {
-    backgroundColor: Theme.successLight,
+    backgroundColor: '#FEF2F2',
   },
-  activityBubble: {
-    backgroundColor: Theme.primaryLight,
+  holidayBubble: {
+    backgroundColor: '#FEF2F2',
   },
   todayRing: {
     borderWidth: 1.5,
@@ -184,24 +246,49 @@ const styles = StyleSheet.create({
     backgroundColor: Theme.primary,
   },
   dayText: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '700',
     color: Theme.text,
   },
+  holidayDayText: {
+    color: '#DC2626',
+  },
   completedDayText: {
-    color: Theme.success,
-    fontWeight: '800',
+    color: '#B91C1C',
+    fontWeight: '700',
   },
   selectedDayText: {
     color: '#FFFFFF',
-    fontWeight: '800',
+    fontWeight: '600',
   },
-  photoDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: Theme.primary,
+  topLeftBadge: {
     position: 'absolute',
-    bottom: 4,
+    top: 1,
+    left: 2,
+  },
+  bottomFlowerBadge: {
+    position: 'absolute',
+    bottom: 1,
+    right: 2,
+  },
+  holidayBadge: {
+    position: 'absolute',
+    top: 2,
+    right: 3,
+    fontSize: 8,
+    fontWeight: '600',
+    color: '#DC2626',
+  },
+  holidayBadgeSelected: {
+    color: '#FCA5A5',
+  },
+  holidayShort: {
+    fontSize: 8,
+    fontWeight: '700',
+    color: '#DC2626',
+    marginTop: -1,
+  },
+  holidayShortSelected: {
+    color: '#FECACA',
   },
 });

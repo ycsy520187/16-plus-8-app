@@ -19,9 +19,13 @@ export interface WeeklyPlan {
   endMinutes: number;
   /** 锁定时间戳（存在即表示本周期已锁定，不可再改） */
   lockedAt: string;
-  /** 本周考核目标达标天数（默认 5 天，最多 7 天） */
+  /** 本周期考核目标达标天数 */
   targetDays: number;
-  /** 整周 7 天写入手机系统日历后的事件 ID 映射（key: YYYY-MM-DD -> eventId） */
+  /** 本周期记录的今日体重（每个周期仅可录入一次） */
+  cycleWeight?: string;
+  /** 本周期体重录入时间戳（ISO） */
+  cycleWeightRecordedAt?: string;
+  /** 整周写入手机系统日历后的事件 ID 映射（key: YYYY-MM-DD -> eventId） */
   systemCalendarEventIds?: Record<string, string>;
   /** 周期到期后次日“重新设置下一周”的系统日历提醒事件 ID */
   systemCalendarRenewalEventId?: string;
@@ -80,6 +84,12 @@ export interface DailyRecord {
   meals: MealPhoto[];
   /** 当日喝水杯数（默认每杯 250ml） */
   waterCups: number;
+  /** 当日噗噗打卡次数（每日默认目标 1 次） */
+  poopCount?: number;
+  /** 当日体重（每日仅可录入一次） */
+  todayWeight?: string;
+  /** 当日体重录入时间戳（ISO） */
+  todayWeightRecordedAt?: string;
   /** 系统日历事件 ID（若已同步到手机原生系统日历） */
   systemCalendarEventId?: string;
 }
@@ -115,6 +125,10 @@ export interface AppSettings {
   alarmSyncEnabled: boolean;
   /** 上次同步系统闹钟的时间记录 */
   lastAlarmSyncedAt?: string;
+  /** 初始体重（纯数字字符串，锁定后不可更改） */
+  initialWeight?: string;
+  /** 初始体重是否已锁定 */
+  initialWeightLocked?: boolean;
   /** 喝水提醒设置 */
   waterReminder: WaterReminderConfig;
 }

@@ -1,7 +1,17 @@
+import { Platform } from 'react-native';
+
 /**
- * 16+8 极简黑白主题色板（Monochrome Swiss Style）
+ * 16+8 极简黑白主题色板与统一无衬线字体（Monochrome Swiss Style）
  */
+export const AppFontFamily = Platform.select({
+  ios: 'System',
+  android: 'sans-serif',
+  default:
+    '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif',
+});
+
 export const Theme = {
+  fontFamily: AppFontFamily,
   bg: '#F7F7F7',
   card: '#FFFFFF',
   cardSoft: '#F1F1F2',

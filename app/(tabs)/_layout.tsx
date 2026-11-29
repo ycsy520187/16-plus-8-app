@@ -32,7 +32,7 @@ export default function TabLayout() {
         },
         headerTitleStyle: {
           color: Theme.text,
-          fontWeight: '800',
+          fontWeight: '600',
           fontSize: 18,
         },
         headerShadowVisible: false,

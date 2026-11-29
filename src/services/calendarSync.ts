@@ -8,6 +8,7 @@ import {
   EATING_WINDOW_MINUTES,
   formatMinutes,
   getCycleDateKeys,
+  getPlanCycleDays,
   parseDateKey,
 } from '@/src/utils/time';
 
@@ -144,7 +145,8 @@ export async function syncWeeklyPlanToSystemCalendar(
     }
 
     const t = getTranslation(language);
-    const dateKeys = getCycleDateKeys(plan.weekStartDate);
+    const dateKeys = getCycleDateKeys(plan.weekStartDate, getPlanCycleDays(plan));
+    const totalDays = dateKeys.length;
     const rangeText = `${formatMinutes(plan.startMinutes, timeFormat)} - ${formatMinutes(
       plan.endMinutes,
       timeFormat
@@ -156,7 +158,7 @@ export async function syncWeeklyPlanToSystemCalendar(
       const dateKey = dateKeys[i];
       const rec = dailyRecords[dateKey];
       const { start, end } = buildWindowBounds(dateKey, plan.startMinutes);
-      const dayLabel = formatTemplate(t.weekly.cycleDayProgress, { day: i + 1 });
+      const dayLabel = formatTemplate(t.weekly.cycleDayProgress, { day: i + 1, total: totalDays });
       const statusLabel = rec?.completed ? t.calendar.statusCompleted : dayLabel;
       const title = `${t.appName} · ${statusLabel} (${rangeText})`;
       const notesLines = [
